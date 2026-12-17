@@ -660,7 +660,7 @@
 </head>
 
 <body>
-<div id="loginBox" class="card" style="max-width:440px;margin:30px auto"><h2>Acceso operativo</h2><input id="email" type="email" placeholder="Correo"><input id="password" type="password" placeholder="Contraseña"><button id="loginBtn">Ingresar</button><p id="loginStatus"></p></div><div class="wrap" id="workspace" hidden>
+<div class="wrap" id="workspace">
 
   <div class="hero">
     <h1>Consolidador de Couriers</h1>
@@ -699,7 +699,7 @@
     </div>
     <div class="date-warning" id="dateWarning"></div>
     <div class="status" id="status">Cargando información guardada...</div>
-    <div class="note" id="cloudStatus">Firebase: conectando…</div><button class="btn-tab" onclick="location.reload()">Actualizar desde nube</button>
+    <div class="note" id="cloudStatus">Firebase: conectando automáticamente…</div><button class="btn-tab" onclick="actualizarDesdeNube()">Actualizar desde nube</button>
   </div>
 
   <div class="tabs" id="tabs"></div>
@@ -862,11 +862,25 @@ function leerEstadoIndexedDB(){
   }));
 }
 
+async function actualizarDesdeNube(){
+  if (window.cloudBusy || procesando) return;
+  if (window.cloudPending) {
+    if(!confirm("La copia local se reemplazará por la información de Firebase. Exporta Excel primero. ¿Confirmas descartar los cambios locales?")) return;
+    try { await guardarEstadoIndexedDB({data:{SCG:[],TRANSPORTE:[],GALAPAGOS:[]},cloudPending:false}); window.cloudPending=false; }
+    catch(e){alert("No se pudo actualizar la copia local.");return;}
+  }
+  location.reload();
+}
+window.addEventListener("beforeunload", e => {
+  if (window.cloudBusy || window.cloudPending || procesando) { e.preventDefault(); e.returnValue = ""; }
+});
 function guardarLocal(){
   window.cloudBusy=true;
+  window.cloudPending=true;
   const payload = JSON.parse(JSON.stringify({
     timestamp: new Date().toISOString(),
     version: 3,
+    cloudPending: true,
     data: data,
     couriersCreados: couriersCreados,
     coloresCouriers: coloresCouriers,
@@ -878,7 +892,9 @@ function guardarLocal(){
     .catch(() => {})
     .then(() => guardarEstadoIndexedDB(payload))
     .then(() => window.cloudSave(payload))
-    .then(() => {
+    .then(async () => {
+      window.cloudPending=false;
+      await guardarEstadoIndexedDB({...payload, cloudPending:false, cloudRevision:window.cloudRevision}).catch(console.warn);
       const status = document.getElementById("status");
       if (status && !String(status.textContent || "").includes("Procesando")) {
         status.dataset.guardado = payload.timestamp;
@@ -886,7 +902,8 @@ function guardarLocal(){
       return true;
     })
     .catch(error => {
-      console.error("Error guardando en IndexedDB:", error);
+      window.cloudReady=false;
+      console.error("Error guardando:", error);
       const status = document.getElementById("status");
       if (status) status.innerHTML = "⚠ No se confirmó el guardado en Firebase. Existe una copia local; no cierres ni recargues sin exportar un respaldo.";
       return false;
@@ -948,7 +965,7 @@ async function cargarLocal(){
     if (guardadoAnterior) {
       const parsed = JSON.parse(guardadoAnterior);
       if (aplicarEstadoGuardado(parsed)) {
-        await guardarLocal();
+        await guardarEstadoIndexedDB(parsed);
         return true;
       }
     }
@@ -1208,7 +1225,7 @@ function registrarCourier(){
   render();
   ver(nombre);
   input.value = "";
-  status.innerHTML = `✔ Courier ${escaparHTML(nombre)} registrado y guardado.`;
+  status.innerHTML = `✔ Courier ${escaparHTML(nombre)} registrado. Verifica la confirmación de Firebase.`;
 }
 
 function eliminarCourierPorIndice(indice){
@@ -1949,7 +1966,19 @@ async function iniciarSistema(){
   activarProcesamientoAutomatico();
   document.getElementById("tipo")?.addEventListener("change", ()=>{ actualizarAuditoriaFechas(); auditarCourierSeleccionado(); });
   document.getElementById("status").innerHTML = "Cargando información guardada...";
-  const habiaData = await window.cloudLoad();
+  render();
+  ver("SCG");
+  let habiaData = false;
+  try {
+    habiaData = await window.cloudLoad();
+  } catch(error) {
+    window.cloudReady=false;
+    const recuperado=await cargarLocal();
+    render(); ver("SCG"); actualizarAuditoriaFechas();
+    document.getElementById("status").textContent=recuperado?"Copia local disponible para consulta y exportación.":"Sin datos locales disponibles.";
+    document.getElementById("cloudStatus").textContent="Firebase no conectado · "+(error.code||error.message)+" · Comprueba la configuración y actualiza.";
+    return;
+  }
   render();
   ver("SCG");
 
@@ -1965,17 +1994,20 @@ async function iniciarSistema(){
 </script>
 <script type="module">
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
-import {getAuth,signInWithEmailAndPassword,onAuthStateChanged,signOut} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
+import {getAuth,signInAnonymously} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
 import {getFirestore,collection,doc,getDocsFromServer,getDocFromServer,runTransaction} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 const app=initializeApp({apiKey:"AIzaSyAOwG7-JYAD4l35GTWXEfDez4B0M0O3GJ8",authDomain:"provisiong-courier.firebaseapp.com",projectId:"provisiong-courier",storageBucket:"provisiong-courier.firebasestorage.app",messagingSenderId:"63887507227",appId:"1:63887507227:web:466d8c431422fcc90bddbe"});
 const auth=getAuth(app), db=getFirestore(app), root=doc(db,'consolidador','estado'), rows=collection(root,'registros');
 let baseline=new Map(), revision=0, meta='';
+const canonical=v=>JSON.stringify(v, (k,x)=>x&&typeof x==='object'&&!Array.isArray(x)?Object.fromEntries(Object.keys(x).sort().map(key=>[key,x[key]])):x);
 const status=t=>document.getElementById('cloudStatus').textContent=t;
 const digest=async t=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(t))),x=>x.toString(16).padStart(2,'0')).join('');
 async function flatten(p){const m=new Map();for(const [tipo,arr] of Object.entries(p.data)){const counts=new Map();for(const fila of arr){const key=JSON.stringify([tipo,String(fila['NO GUIA']??'').trim(),String(fila['NUMERO DE ORDEN']??'').trim()]);const n=counts.get(key)||0;counts.set(key,n+1);const id=await digest(key+'|'+n);m.set(id,{tipo,fila});}}return m;}
-window.cloudLoad=async()=>{const a=await getDocFromServer(root);const q=await getDocsFromServer(rows);const b=await getDocFromServer(root);if((a.data()?.revision||0)!==(b.data()?.revision||0))throw Error('La base cambió durante la lectura. Recarga.');revision=b.data()?.revision||0;baseline=new Map(q.docs.map(d=>[d.id,d.data()]));const config=b.data()?.config||{couriersCreados:[],coloresCouriers:{}};meta=JSON.stringify(config);const p={data:{SCG:[],TRANSPORTE:[],GALAPAGOS:[]},...config,ultimaCargaUndo:null};for(const {tipo,fila} of baseline.values())(p.data[tipo]??=[]).push(fila);aplicarEstadoGuardado(p);await guardarEstadoIndexedDB(p);window.cloudReady=true;status('Firebase conectado · datos confirmados');return b.exists();};
-window.cloudSave=async p=>{try{status('Sincronizando cambios…');const next=await flatten(p);const config={couriersCreados:p.couriersCreados,coloresCouriers:p.coloresCouriers};const changes=[];for(const [id,v] of next)if(JSON.stringify(v)!==JSON.stringify(baseline.get(id)))changes.push([id,v]);for(const id of baseline.keys())if(!next.has(id))changes.push([id,null]);if(!changes.length&&meta===JSON.stringify(config)){status('Firebase · sin cambios');return;}if(changes.length>450)throw Error('La operación supera 450 cambios. Exporta respaldo y divide la carga.');await runTransaction(db,async tx=>{const snap=await tx.get(root);if((snap.data()?.revision||0)!==revision)throw Error('Otro usuario modificó la base. Exporta respaldo antes de recargar.');for(const [id,v] of changes){const ref=doc(rows,id);if(v)tx.set(ref,v);else tx.delete(ref);}tx.set(root,{revision:revision+1,config});});revision++;baseline=next;meta=JSON.stringify(config);status('Firebase · guardado confirmado ('+changes.length+' cambios)');}catch(e){window.cloudReady=false;status('NO SINCRONIZADO · '+e.message+' · Exporta respaldo antes de recargar.');throw e;}};
-document.getElementById('loginBtn').onclick=async()=>{try{await signInWithEmailAndPassword(auth,document.getElementById('email').value,document.getElementById('password').value);}catch(e){document.getElementById('loginStatus').textContent=e.message;}};
-onAuthStateChanged(auth,async user=>{if(!user)return;try{await iniciarSistema();document.getElementById('loginBox').hidden=true;document.getElementById('workspace').hidden=false;}catch(e){document.getElementById('loginStatus').textContent='No se pudo abrir Firebase: '+e.message;}});
+window.cloudLoad=async()=>{await auth.authStateReady();if(!auth.currentUser)await signInAnonymously(auth);const a=await getDocFromServer(root);const q=await getDocsFromServer(rows);const b=await getDocFromServer(root);if((a.data()?.revision||0)!==(b.data()?.revision||0))throw Error('La base cambió durante la lectura. Recarga.');revision=b.data()?.revision||0;window.cloudRevision=revision;baseline=new Map(q.docs.map(d=>[d.id,d.data()]));const config=b.data()?.config||{couriersCreados:[],coloresCouriers:{}};meta=canonical(config);const p={data:{SCG:[],TRANSPORTE:[],GALAPAGOS:[]},...config,ultimaCargaUndo:null};for(const {tipo,fila} of baseline.values())(p.data[tipo]??=[]).push(fila);const local=await leerEstadoIndexedDB().catch(()=>null);
+if(local?.cloudPending){window.cloudPending=true;throw Error("Hay una copia local pendiente; exporta Excel antes de recuperar la nube.");}
+if(!b.exists()&&local?.data&&Object.values(local.data).some(arr=>Array.isArray(arr)&&arr.length)){window.cloudPending=true;throw Error("Existe una base previa en este navegador. Exporta Excel como respaldo antes de iniciar una base nueva.");}
+aplicarEstadoGuardado(p);await guardarEstadoIndexedDB({...p,cloudPending:false,cloudRevision:revision}).catch(console.warn);window.cloudReady=true;status('Firebase conectado · datos confirmados');return b.exists();};
+window.cloudSave=async p=>{try{status('Sincronizando cambios…');const next=await flatten(p);const config={couriersCreados:p.couriersCreados,coloresCouriers:p.coloresCouriers};const changes=[];for(const [id,v] of next)if(canonical(v)!==canonical(baseline.get(id)))changes.push([id,v]);for(const id of baseline.keys())if(!next.has(id))changes.push([id,null]);if(!changes.length&&meta===canonical(config)){status('Firebase · sin cambios');return;}if(changes.length>450)throw Error('La operación supera 450 cambios. Exporta respaldo y divide la carga.');await runTransaction(db,async tx=>{const snap=await tx.get(root);if((snap.data()?.revision||0)!==revision)throw Error('Otro usuario modificó la base. Exporta respaldo antes de recargar.');for(const [id,v] of changes){const ref=doc(rows,id);if(v)tx.set(ref,v);else tx.delete(ref);}tx.set(root,{revision:revision+1,config});});revision++;window.cloudRevision=revision;baseline=next;meta=canonical(config);status('Firebase · guardado confirmado ('+changes.length+' cambios)');}catch(e){window.cloudReady=false;status('NO SINCRONIZADO · '+e.message+' · Exporta respaldo antes de recargar.');throw e;}};
+iniciarSistema();
 </script></body>
 </html>
