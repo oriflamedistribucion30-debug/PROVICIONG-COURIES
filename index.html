@@ -1,0 +1,1981 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Consolidador de Couriers</title>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+
+<style>
+  :root{
+    --ofi-green:#7ed6d4;
+    --ofi-dark-green:#48c9b0;
+    --ofi-light:#f0fffe;
+    --ofi-mint:#e0f7f5;
+    --ofi-soft:#f6ffff;
+    --ofi-text:#2f3a3a;
+    --ofi-muted:#6d7b7b;
+    --ofi-border:#bdebea;
+    --ofi-orange:#f5a623;
+    --ofi-red:#ff6b6b;
+    --ofi-blue:#67c7e8;
+    --shadow:0 10px 25px rgba(72,201,176,.15);
+    --radius:16px;
+  }
+
+  *{ box-sizing:border-box; }
+
+  body{
+    margin:0;
+    font-family: Arial, sans-serif;
+    background: linear-gradient(180deg, #f4ffff 0%, #e8fbfa 100%);
+    color:var(--ofi-text);
+  }
+
+  .wrap{
+    max-width: 1500px;
+    margin: 0 auto;
+    padding: 24px;
+  }
+
+  .hero{
+    background: linear-gradient(135deg, var(--ofi-green), var(--ofi-dark-green));
+    color:#fff;
+    padding: 22px 24px;
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    margin-bottom: 18px;
+  }
+
+  .hero h1{
+    margin:0 0 6px 0;
+    font-size: 28px;
+  }
+
+  .hero p{
+    margin:0;
+    opacity:.95;
+    font-size:14px;
+  }
+
+  .card{
+    background: rgba(255,255,255,.96);
+    border:1px solid var(--ofi-border);
+    border-radius: var(--radius);
+    padding: 18px;
+    box-shadow: var(--shadow);
+    margin-bottom: 18px;
+  }
+
+  .controls{
+    display:flex;
+    flex-wrap:wrap;
+    gap:10px;
+    align-items:center;
+  }
+
+  input[type="file"],
+  select,
+  input[type="text"]{
+    padding:10px 12px;
+    border:1px solid var(--ofi-border);
+    border-radius:12px;
+    background:#fff;
+    color:var(--ofi-text);
+    min-height:42px;
+  }
+
+  input[type="text"]{
+    min-width:220px;
+  }
+
+  button{
+    border:none;
+    border-radius:12px;
+    padding:10px 14px;
+    cursor:pointer;
+    font-weight:700;
+    transition:.2s ease;
+    min-height:42px;
+  }
+
+  button:hover{
+    transform: translateY(-1px);
+    filter: brightness(.98);
+  }
+
+  .btn-main{ background:var(--ofi-dark-green); color:#fff; }
+  .btn-export{ background:var(--ofi-blue); color:#fff; }
+  .btn-clear{ background:var(--ofi-red); color:#fff; }
+
+  .btn-tab{
+    background:#fff;
+    color:var(--ofi-dark-green);
+    border:1px solid var(--ofi-border);
+  }
+
+  .btn-tab.active{
+    background:var(--tab-color, var(--ofi-dark-green));
+    color:var(--tab-text, #fff);
+    border-color:var(--tab-color, var(--ofi-dark-green));
+  }
+
+  .btn-register{ background:#596275; color:#fff; }
+
+  .btn-tab.courier-tab{
+    background:var(--tab-color);
+    color:var(--tab-text);
+    border-color:var(--tab-color);
+  }
+
+  .btn-tab.courier-tab.active{
+    background:var(--tab-color);
+    color:var(--tab-text);
+    border-color:var(--tab-color);
+    box-shadow:0 0 0 3px rgba(47,58,58,.16);
+    transform:translateY(-1px);
+  }
+
+  .section-head{
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    gap:12px;
+    margin-bottom:14px;
+  }
+
+  .section-head h2{
+    margin:0;
+    font-size:17px;
+    color:#3d4a4a;
+  }
+
+  .section-head p{
+    margin:3px 0 0;
+    font-size:12px;
+    color:var(--ofi-muted);
+    font-weight:400;
+  }
+
+  details.courier-manager{
+    padding:0;
+    overflow:hidden;
+  }
+
+  details.courier-manager > summary{
+    list-style:none;
+    cursor:pointer;
+    padding:17px 18px;
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    gap:12px;
+    font-weight:800;
+    color:#3d4a4a;
+    user-select:none;
+  }
+
+  details.courier-manager > summary::-webkit-details-marker{ display:none; }
+
+  details.courier-manager > summary::after{
+    content:'▾';
+    font-size:16px;
+    color:var(--ofi-dark-green);
+    transition:transform .2s ease;
+  }
+
+  details.courier-manager:not([open]) > summary::after{ transform:rotate(-90deg); }
+
+  .manager-body{
+    padding:0 18px 18px;
+    border-top:1px solid #e3f4f3;
+  }
+
+  .manager-create{
+    display:flex;
+    flex-wrap:wrap;
+    gap:10px;
+    align-items:center;
+    padding-top:16px;
+  }
+
+  .courier-list{
+    display:flex;
+    flex-wrap:wrap;
+    gap:9px;
+    margin-top:14px;
+  }
+
+  .courier-chip{
+    display:flex;
+    align-items:center;
+    gap:8px;
+    padding:7px 8px 7px 10px;
+    border:1px solid var(--ofi-border);
+    border-radius:12px;
+    background:#fff;
+    min-height:38px;
+  }
+
+  .courier-dot{
+    width:10px;
+    height:10px;
+    border-radius:50%;
+    flex:0 0 auto;
+  }
+
+  .courier-name{
+    font-size:12px;
+    font-weight:800;
+  }
+
+  .btn-delete-courier{
+    min-height:28px;
+    padding:5px 9px;
+    border-radius:8px;
+    background:#fff1f1;
+    color:#d64545;
+    border:1px solid #ffd0d0;
+    font-size:11px;
+  }
+
+  .empty-couriers{
+    margin-top:14px;
+    font-size:12px;
+    color:var(--ofi-muted);
+  }
+
+  .upload-card .controls{
+    align-items:center;
+  }
+
+  .status{
+    margin-top:12px;
+    font-size:13px;
+    color:var(--ofi-muted);
+    font-weight:700;
+  }
+
+  .summary{
+    display:grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap:12px;
+    margin-bottom:18px;
+  }
+
+  .kpi{
+    background: linear-gradient(180deg, #ffffff 0%, var(--ofi-soft) 100%);
+    border:1px solid var(--ofi-border);
+    border-radius:14px;
+    padding:14px;
+    box-shadow: var(--shadow);
+  }
+
+  .kpi .label{
+    font-size:12px;
+    color:var(--ofi-muted);
+    margin-bottom:6px;
+    text-transform: uppercase;
+    font-weight:700;
+    letter-spacing:.4px;
+  }
+
+  .kpi .value{
+    font-size:28px;
+    font-weight:800;
+    color:var(--ofi-dark-green);
+  }
+
+  .tabs{
+    display:flex;
+    flex-wrap:wrap;
+    gap:8px;
+    margin-bottom:14px;
+  }
+
+  .panel-title{
+    display:flex;
+    justify-content:space-between;
+    align-items:center;
+    gap:10px;
+    flex-wrap:wrap;
+    margin-bottom:10px;
+  }
+
+  .panel-title h3{
+    margin:0;
+    color:var(--ofi-dark-green);
+  }
+
+
+  .canal-tools{
+    display:flex;
+    align-items:center;
+    gap:8px;
+    flex-wrap:wrap;
+    padding:10px 12px;
+    margin:0 0 10px 0;
+    border:1px solid var(--ofi-border);
+    border-radius:12px;
+    background:#fbffff;
+  }
+
+  .table-tools{
+    display:flex;
+    flex-wrap:wrap;
+    gap:10px;
+    align-items:center;
+    justify-content:space-between;
+    margin:10px 0 12px;
+    padding:10px 12px;
+    background:#f8ffff;
+    border:1px solid var(--ofi-border);
+    border-radius:12px;
+  }
+
+  .table-filter-group{
+    display:flex;
+    flex-wrap:wrap;
+    gap:8px;
+    align-items:center;
+  }
+
+  .table-filter-group label{
+    font-size:12px;
+    font-weight:800;
+    color:var(--ofi-muted);
+  }
+
+  .table-filter-group select{
+    min-height:36px;
+    padding:7px 10px;
+    border-radius:10px;
+    min-width:150px;
+  }
+
+  .btn-sort{
+    min-height:36px;
+    padding:7px 11px;
+    border-radius:10px;
+    background:#fff;
+    color:var(--ofi-dark-green);
+    border:1px solid var(--ofi-border);
+    font-size:12px;
+  }
+
+
+  .th-sort{
+    appearance:none;
+    border:none;
+    background:transparent;
+    color:inherit;
+    padding:0;
+    min-height:0;
+    font:inherit;
+    font-weight:700;
+    cursor:pointer;
+    display:inline-flex;
+    align-items:center;
+    gap:5px;
+  }
+
+  .th-sort:hover{
+    transform:none;
+    filter:none;
+    text-decoration:underline;
+  }
+
+  .sort-indicator{
+    font-size:11px;
+    opacity:.8;
+  }
+  .btn-vacios{
+    min-height:36px;
+    padding:7px 12px;
+    border-radius:10px;
+    background:#fff;
+    color:var(--ofi-dark-green);
+    border:1px solid var(--ofi-border);
+    font-size:12px;
+  }
+
+  .btn-vacios.active{
+    background:var(--ofi-dark-green);
+    color:#fff;
+    border-color:var(--ofi-dark-green);
+  }
+
+  .filter-count{
+    font-size:11px;
+    color:var(--ofi-muted);
+    font-weight:700;
+  }
+
+  .canal-tools .canal-label{
+    font-size:12px;
+    font-weight:700;
+    color:var(--ofi-muted);
+    margin-right:2px;
+  }
+
+  .btn-canal{
+    min-height:34px;
+    padding:7px 13px;
+    border:1px solid var(--ofi-border);
+    background:#fff;
+    color:var(--ofi-text);
+    border-radius:10px;
+  }
+
+  .btn-canal:hover{
+    border-color:var(--ofi-dark-green);
+    color:var(--ofi-dark-green);
+  }
+
+  .select-col{
+    width:42px;
+    min-width:42px;
+    text-align:center;
+  }
+
+  .row-select, .select-all-canal{
+    width:16px;
+    height:16px;
+    cursor:pointer;
+    accent-color:var(--ofi-dark-green);
+  }
+
+  .top-scroll{
+    overflow-x:auto;
+    overflow-y:hidden;
+    height:16px;
+    margin:0 2px 6px;
+    border-radius:8px;
+  }
+
+  .top-scroll-inner{
+    height:1px;
+  }
+
+  .table-wrap{
+    overflow:auto;
+    border:1px solid var(--ofi-border);
+    border-radius:14px;
+    background:#fff;
+    position:relative;
+  }
+
+  th.sticky-select, td.sticky-select{
+    position:sticky;
+    left:0;
+    z-index:4;
+    background:#fff;
+  }
+
+  th.sticky-guia, td.sticky-guia{
+    position:sticky;
+    left:42px;
+    z-index:3;
+    background:#fff;
+    min-width:125px;
+  }
+
+  th.sticky-canal, td.sticky-canal{
+    position:sticky;
+    left:167px;
+    z-index:3;
+    background:#fff;
+    min-width:72px;
+    box-shadow:6px 0 8px -8px rgba(0,0,0,.35);
+  }
+
+  thead th.sticky-select, thead th.sticky-guia, thead th.sticky-canal{
+    background:#d8f4f2;
+    z-index:7;
+  }
+
+  tr:nth-child(even) td.sticky-select,
+  tr:nth-child(even) td.sticky-guia,
+  tr:nth-child(even) td.sticky-canal{
+    background:#fbffff;
+  }
+
+  table{
+    width:100%;
+    min-width:1500px;
+    border-collapse:collapse;
+  }
+
+  th, td{
+    border-bottom:1px solid #dff2f1;
+    padding:8px 10px;
+    font-size:12px;
+    white-space:nowrap;
+  }
+
+  th{
+    background: #d8f4f2;
+    color: #276d63;
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    text-align:left;
+  }
+
+  tr:nth-child(even) td{
+    background:#fbffff;
+  }
+
+  .hidden{
+    display:none;
+  }
+
+  .tag{
+    display:inline-block;
+    padding:4px 8px;
+    border-radius:999px;
+    font-size:11px;
+    font-weight:700;
+    background:#edfafa;
+    color:var(--ofi-dark-green);
+    border:1px solid var(--ofi-border);
+  }
+
+  .note{
+    font-size:12px;
+    color:var(--ofi-muted);
+    margin-top:8px;
+  }
+
+  .processing{
+    color:var(--ofi-dark-green);
+  }
+  .date-control{
+    display:flex;
+    flex-direction:column;
+    gap:4px;
+  }
+  .date-control label{
+    font-size:11px;
+    font-weight:700;
+    color:var(--ofi-muted);
+  }
+  input[type="date"]{
+    padding:10px 12px;
+    border:1px solid var(--ofi-border);
+    border-radius:12px;
+    background:#fff;
+    color:var(--ofi-text);
+    min-height:42px;
+  }
+  .date-warning{
+    margin-top:8px;
+    font-size:12px;
+    color:#a65f00;
+    font-weight:700;
+  }
+  .date-tools{
+    margin-top:14px;
+    padding:14px;
+    border:1px solid #d8eceb;
+    border-radius:14px;
+    background:#fbffff;
+  }
+  .date-tools-head{
+    display:flex;
+    justify-content:space-between;
+    align-items:center;
+    gap:12px;
+    flex-wrap:wrap;
+    margin-bottom:10px;
+  }
+  .date-tools-title{
+    font-size:13px;
+    font-weight:800;
+    color:#3d4a4a;
+  }
+  .month-badge{
+    display:inline-flex;
+    align-items:center;
+    gap:6px;
+    padding:6px 9px;
+    border-radius:999px;
+    background:#edfafa;
+    border:1px solid var(--ofi-border);
+    color:#276d63;
+    font-size:11px;
+    font-weight:800;
+  }
+  .btn-undo{ background:#596275; color:#fff; }
+  .btn-fix{ background:#f5a623; color:#fff; }
+  .btn-fix-soft{ background:#fff7e8; color:#a65f00; border:1px solid #f6d49c; }
+  .btn-undo:disabled{ opacity:.45; cursor:not-allowed; transform:none; }
+  .audit-note{
+    margin-top:9px;
+    font-size:12px;
+    color:var(--ofi-muted);
+    line-height:1.45;
+  }
+
+  .courier-audit{
+    margin-top:12px;
+    padding:12px 14px;
+    border:1px solid var(--ofi-border);
+    border-radius:14px;
+    background:#fbffff;
+  }
+  .courier-audit-head{
+    display:flex; justify-content:space-between; gap:10px; align-items:center; flex-wrap:wrap;
+    margin-bottom:8px;
+  }
+  .courier-audit-title{ font-weight:800; color:var(--ofi-text); }
+  .courier-rule-badge{
+    display:inline-block; padding:5px 9px; border-radius:999px; font-size:11px; font-weight:800;
+    background:#edfafa; border:1px solid var(--ofi-border); color:var(--ofi-dark-green);
+  }
+  .courier-audit-note{ font-size:12px; color:var(--ofi-muted); line-height:1.45; }
+  .row-courier-warning td{ background:#fff4f1 !important; }
+  .row-courier-warning td:first-child{ box-shadow:inset 4px 0 0 #e74c3c; font-weight:800; }
+
+
+  .quick-select-hint{
+    margin-left:auto;
+    font-size:11px;
+    color:var(--ofi-muted);
+    font-weight:600;
+  }
+  .row-select{
+    cursor:pointer;
+    width:16px;
+    height:16px;
+  }
+  .select-col{
+    user-select:none;
+  }
+  tr.quick-selected td{
+    background:#eefaf8 !important;
+  }
+
+</style>
+</head>
+
+<body>
+<div id="loginBox" class="card" style="max-width:440px;margin:30px auto"><h2>Acceso operativo</h2><input id="email" type="email" placeholder="Correo"><input id="password" type="password" placeholder="Contraseña"><button id="loginBtn">Ingresar</button><p id="loginStatus"></p></div><div class="wrap" id="workspace" hidden>
+
+  <div class="hero">
+    <h1>Consolidador de Couriers</h1>
+    <p>Carga diaria de bases, acumulación mensual y exportación consolidada por courier.</p>
+  </div>
+
+  <div class="summary" id="summary"></div>
+
+  <details class="card courier-manager">
+    <summary>Administrar couriers</summary>
+    <div class="manager-body">
+      <div class="manager-create">
+        <input type="text" id="nuevoCourier" placeholder="Nombre del nuevo courier">
+        <button class="btn-register" onclick="registrarCourier()">Registrar courier</button>
+      </div>
+      <div id="courierList"></div>
+    </div>
+  </details>
+
+  <div class="card upload-card">
+    <div class="section-head">
+      <div>
+        <h2>Carga de archivos</h2>
+        <p>Selecciona el courier y carga la base correspondiente.</p>
+      </div>
+    </div>
+    <div class="controls">
+<div class="date-control">
+        <label for="fechaManual">Fecha del archivo (opcional)</label>
+        <input type="date" id="fechaManual" title="Si la base viene sin fecha o con una fecha incorrecta, esta fecha se aplicará a FECHA GUIA en todos los registros del archivo.">
+      </div>
+      <input type="file" id="fileInput" multiple accept=".xlsx,.xls">
+      <button class="btn-export" onclick="exportar()">Exportar Excel</button>
+      <button class="btn-undo" id="btnUndo" onclick="deshacerUltimaCarga()" disabled>Deshacer última carga</button>
+      <button class="btn-clear" onclick="limpiar()">Limpiar Todo</button>
+    </div>
+    <div class="date-warning" id="dateWarning"></div>
+    <div class="status" id="status">Cargando información guardada...</div>
+    <div class="note" id="cloudStatus">Firebase: conectando…</div><button class="btn-tab" onclick="location.reload()">Actualizar desde nube</button>
+  </div>
+
+  <div class="tabs" id="tabs"></div>
+
+  <div id="tablas"></div>
+</div>
+
+<script>
+const STORAGE_KEY = "consolidador_couriers_oriflame_v2";
+
+const columnas = [
+  "NO GUIA",
+  "FECHA GUIA",
+  "COD DISTR.",
+  "NOMBRE DESTINATARIO",
+  "DIRECCION ENVIO",
+  "BARRIO",
+  "TELEFONO 1",
+  "TELEFONO 2",
+  "NUMERO DE ORDEN",
+  "ORDER DATE",
+  "CIUDAD",
+  "PESO",
+  "BULTOS",
+  "Valor Declarado",
+  "Promesa de Entrega",
+  "COURIER",
+  "CANAL"
+];
+
+const TIPOS_FIJOS = ["SCG", "TRANSPORTE", "GALAPAGOS"];
+const COLORES_ESPECIALES = {
+  "URBANO": "#e74c3c",
+  "LAAR": "#f1c40f",
+  "SERVIENTREGA": "#27ae60"
+};
+
+const REGLAS_GUIA = {
+  "LAAR": "2024",
+  "URBANO": "4",
+  "SERVIENTREGA": "8",
+  "GALAPAGOS": "7"
+};
+const PALETA = [
+  "#8e44ad", "#2980b9", "#d35400", "#16a085", "#2c3e50",
+  "#c0392b", "#7f8c8d", "#e67e22", "#3498db", "#9b59b6",
+  "#1abc9c", "#34495e", "#f39c12", "#00a8ff", "#6c5ce7"
+];
+
+let data = {
+  SCG: [],
+  TRANSPORTE: [],
+  GALAPAGOS: []
+};
+let couriersCreados = [];
+let coloresCouriers = {};
+let procesando = false;
+let tabActual = "SCG";
+let ultimaCargaUndo = null;
+
+function normalizarNombreCourier(nombre){
+  return String(nombre || "").trim().replace(/\s+/g, " ").toUpperCase();
+}
+
+function textoColorFondo(hex){
+  const h = hex.replace("#", "");
+  const r = parseInt(h.substring(0,2),16);
+  const g = parseInt(h.substring(2,4),16);
+  const b = parseInt(h.substring(4,6),16);
+  const luminancia = (0.299*r + 0.587*g + 0.114*b);
+  return luminancia > 170 ? "#2f3a3a" : "#ffffff";
+}
+
+function obtenerColorCourier(nombre){
+  const n = normalizarNombreCourier(nombre);
+  if (COLORES_ESPECIALES[n]) return COLORES_ESPECIALES[n];
+  if (coloresCouriers[n]) return coloresCouriers[n];
+
+  let hash = 0;
+  for (let i = 0; i < n.length; i++) hash = ((hash << 5) - hash) + n.charCodeAt(i);
+  const color = PALETA[Math.abs(hash) % PALETA.length];
+  coloresCouriers[n] = color;
+  return color;
+}
+
+function limpiarGuia(valor){
+  return String(valor ?? "").trim().replace(/\.0$/, "").replace(/\s+/g, "");
+}
+
+function prefijoCourier(tipo){
+  return REGLAS_GUIA[normalizarNombreCourier(tipo)] || "";
+}
+
+function guiaCompatibleConCourier(tipo, guia){
+  const prefijo=prefijoCourier(tipo);
+  if (!prefijo) return true;
+  const g=limpiarGuia(guia);
+  if (!g) return true;
+  return g.startsWith(prefijo);
+}
+
+function courierProbablePorGuia(guia){
+  const g=limpiarGuia(guia);
+  if (!g) return "";
+  const reglas=Object.entries(REGLAS_GUIA).sort((a,b)=>b[1].length-a[1].length);
+  for (const [courier,prefijo] of reglas){
+    if (g.startsWith(prefijo)) return courier;
+  }
+  return "";
+}
+
+function auditarCourierSeleccionado(){
+  // La validación de courier se realiza al momento de cargar el archivo.
+}
+
+function renderDestinoCorreccion(){
+  // Sin selector de destino: el control se hace mediante confirmación antes de cargar.
+}
+
+const DB_NAME = "ConsolidadorCouriersDB";
+const DB_VERSION = 1;
+const DB_STORE = "app";
+const DB_STATE_KEY = "estado_principal";
+let colaGuardado = Promise.resolve();
+
+function abrirIndexedDB(){
+  return new Promise((resolve, reject) => {
+    if (!window.indexedDB) {
+      reject(new Error("IndexedDB no está disponible en este navegador."));
+      return;
+    }
+    const req = indexedDB.open(DB_NAME, DB_VERSION);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(DB_STORE)) {
+        db.createObjectStore(DB_STORE);
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error || new Error("No se pudo abrir IndexedDB."));
+  });
+}
+
+function guardarEstadoIndexedDB(payload){
+  return abrirIndexedDB().then(db => new Promise((resolve, reject) => {
+    const tx = db.transaction(DB_STORE, "readwrite");
+    tx.objectStore(DB_STORE).put(payload, DB_STATE_KEY);
+    tx.oncomplete = () => { db.close(); resolve(true); };
+    tx.onerror = () => { const e = tx.error; db.close(); reject(e || new Error("No se pudo guardar.")); };
+    tx.onabort = () => { const e = tx.error; db.close(); reject(e || new Error("Guardado cancelado.")); };
+  }));
+}
+
+function leerEstadoIndexedDB(){
+  return abrirIndexedDB().then(db => new Promise((resolve, reject) => {
+    const tx = db.transaction(DB_STORE, "readonly");
+    const req = tx.objectStore(DB_STORE).get(DB_STATE_KEY);
+    req.onsuccess = () => { const v = req.result || null; db.close(); resolve(v); };
+    req.onerror = () => { const e = req.error; db.close(); reject(e || new Error("No se pudo leer.")); };
+  }));
+}
+
+function guardarLocal(){
+  window.cloudBusy=true;
+  const payload = JSON.parse(JSON.stringify({
+    timestamp: new Date().toISOString(),
+    version: 3,
+    data: data,
+    couriersCreados: couriersCreados,
+    coloresCouriers: coloresCouriers,
+    ultimaCargaUndo: ultimaCargaUndo
+  }));
+
+  // Cola secuencial para evitar que dos cambios rápidos se guarden fuera de orden.
+  colaGuardado = colaGuardado
+    .catch(() => {})
+    .then(() => guardarEstadoIndexedDB(payload))
+    .then(() => window.cloudSave(payload))
+    .then(() => {
+      const status = document.getElementById("status");
+      if (status && !String(status.textContent || "").includes("Procesando")) {
+        status.dataset.guardado = payload.timestamp;
+      }
+      return true;
+    })
+    .catch(error => {
+      console.error("Error guardando en IndexedDB:", error);
+      const status = document.getElementById("status");
+      if (status) status.innerHTML = "⚠ No se confirmó el guardado en Firebase. Existe una copia local; no cierres ni recargues sin exportar un respaldo.";
+      return false;
+    });
+  colaGuardado.finally(()=>{window.cloudBusy=false;});
+  return colaGuardado;
+}
+
+function migrarOtros(parsedData){
+  if (!Array.isArray(parsedData?.OTROS)) return;
+  parsedData.OTROS.forEach(fila => {
+    const nombre = normalizarNombreCourier(fila["COURIER"] || "COURIER");
+    if (!couriersCreados.includes(nombre)) couriersCreados.push(nombre);
+    if (!data[nombre]) data[nombre] = [];
+    data[nombre].push(fila);
+    obtenerColorCourier(nombre);
+  });
+}
+
+function aplicarEstadoGuardado(parsed){
+  if(!parsed?.data) return false;
+
+  data = {
+    SCG: Array.isArray(parsed.data.SCG) ? parsed.data.SCG : [],
+    TRANSPORTE: Array.isArray(parsed.data.TRANSPORTE) ? parsed.data.TRANSPORTE : [],
+    GALAPAGOS: Array.isArray(parsed.data.GALAPAGOS) ? parsed.data.GALAPAGOS : []
+  };
+
+  couriersCreados = Array.isArray(parsed.couriersCreados)
+    ? parsed.couriersCreados.map(normalizarNombreCourier).filter(Boolean)
+    : [];
+  coloresCouriers = parsed.coloresCouriers && typeof parsed.coloresCouriers === "object"
+    ? parsed.coloresCouriers
+    : {};
+  ultimaCargaUndo = parsed.ultimaCargaUndo && typeof parsed.ultimaCargaUndo === "object"
+    ? parsed.ultimaCargaUndo
+    : null;
+
+  couriersCreados.forEach(nombre => {
+    data[nombre] = Array.isArray(parsed.data[nombre]) ? parsed.data[nombre] : [];
+    obtenerColorCourier(nombre);
+  });
+
+  migrarOtros(parsed.data);
+  couriersCreados = [...new Set(couriersCreados)];
+  Object.keys(data).forEach(k => {
+    (data[k] || []).forEach(r => { if (String(r["CANAL"] || "").trim() === "Co.") r["CANAL"] = "SPO"; });
+  });
+  return true;
+}
+
+async function cargarLocal(){
+  try{
+    const indexed = await leerEstadoIndexedDB();
+    if (indexed && aplicarEstadoGuardado(indexed)) return true;
+
+    // Migración automática desde la versión antigua basada en localStorage.
+    const guardadoAnterior = localStorage.getItem(STORAGE_KEY);
+    if (guardadoAnterior) {
+      const parsed = JSON.parse(guardadoAnterior);
+      if (aplicarEstadoGuardado(parsed)) {
+        await guardarLocal();
+        return true;
+      }
+    }
+    return false;
+  }catch(error){
+    console.error("Error leyendo IndexedDB:", error);
+    return false;
+  }
+}
+
+function normalizarHeader(h){
+  return String(h || "")
+    .toUpperCase()
+    .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .replace(/\./g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function esVacio(v){
+  return v === undefined || v === null || String(v).trim() === "";
+}
+
+function fechaAString(dia, mes, anio){
+  const yy = String(anio).slice(-2);
+  return `${String(dia).padStart(2,"0")}/${String(mes).padStart(2,"0")}/${yy}`;
+}
+
+function excelDateToJSDate(serial){
+  if (serial === null || serial === undefined || serial === "") return "";
+  const parsed = XLSX.SSF.parse_date_code(Number(serial));
+  if (!parsed || !parsed.y || !parsed.m || !parsed.d) return "";
+  return fechaAString(parsed.d, parsed.m, parsed.y);
+}
+
+function normalizarFechaTexto(texto){
+  const t = String(texto || "").trim();
+  if (!t) return "";
+
+  // dd/mm/yyyy, dd-mm-yyyy, dd.mm.yyyy
+  let m = t.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})(?:\s.*)?$/);
+  if (m){
+    let d = Number(m[1]), mo = Number(m[2]), y = Number(m[3]);
+    if (y < 100) y += 2000;
+    const dt = new Date(y, mo-1, d);
+    if (dt.getFullYear() === y && dt.getMonth() === mo-1 && dt.getDate() === d) return fechaAString(d, mo, y);
+  }
+
+  // yyyy-mm-dd / ISO
+  m = t.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T\s].*)?$/);
+  if (m){
+    const y=Number(m[1]), mo=Number(m[2]), d=Number(m[3]);
+    const dt = new Date(y, mo-1, d);
+    if (dt.getFullYear() === y && dt.getMonth() === mo-1 && dt.getDate() === d) return fechaAString(d, mo, y);
+  }
+
+  return "";
+}
+
+function formatearFecha(valor){
+  if (valor === null || valor === undefined || valor === "") return "";
+  if (valor instanceof Date && !isNaN(valor)){
+    return fechaAString(valor.getDate(), valor.getMonth()+1, valor.getFullYear());
+  }
+  if (typeof valor === "number" && valor > 20000 && valor < 60000){
+    return excelDateToJSDate(valor);
+  }
+  return normalizarFechaTexto(valor);
+}
+
+function fechaInputAFormato(valor){
+  if (!valor) return "";
+  const m = String(valor).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  return m ? fechaAString(Number(m[3]), Number(m[2]), Number(m[1])) : "";
+}
+
+function fechaFormatoAJS(valor){
+  const m = String(valor || "").match(/^(\d{2})\/(\d{2})\/(\d{2})$/);
+  if (!m) return null;
+  const y = 2000 + Number(m[3]);
+  const mo = Number(m[2]);
+  const d = Number(m[1]);
+  const dt = new Date(y, mo-1, d);
+  return (dt.getFullYear() === y && dt.getMonth() === mo-1 && dt.getDate() === d) ? dt : null;
+}
+
+function extraerInfoFechasJson(json, fechaManual){
+  let vacias=0, invalidas=0, validas=0;
+  const fechas=[];
+  const meses=new Set();
+  json.forEach(row => {
+    let encontrado=false;
+    Object.keys(row).forEach(k => {
+      if (normalizarHeader(k) === "FECHA GUIA") {
+        encontrado=true;
+        const raw=row[k];
+        if (fechaManual){
+          validas++;
+          fechas.push(fechaManual);
+          const p=fechaManual.split("/");
+          meses.add(`${p[1]}/${p[2]}`);
+          return;
+        }
+        if (esVacio(raw)){ vacias++; return; }
+        const f=formatearFecha(raw);
+        if (f){
+          validas++;
+          fechas.push(f);
+          const p=f.split("/");
+          meses.add(`${p[1]}/${p[2]}`);
+        } else invalidas++;
+      }
+    });
+    if (!encontrado){
+      if (fechaManual){
+        validas++;
+        fechas.push(fechaManual);
+        const p=fechaManual.split("/");
+        meses.add(`${p[1]}/${p[2]}`);
+      } else vacias++;
+    }
+  });
+  return {vacias, invalidas, validas, fechas, meses:[...meses]};
+}
+
+function revisarFechas(json, fechaManual){
+  const info=extraerInfoFechasJson(json, fechaManual);
+  const novedades=[];
+  if (info.invalidas) novedades.push(`${info.invalidas} fecha(s) no reconocida(s)`);
+  if (info.vacias) novedades.push(`${info.vacias} registro(s) sin FECHA GUIA`);
+  if (info.meses.length > 1) novedades.push(`la base contiene fechas de ${info.meses.length} meses distintos`);
+  if (fechaManual) novedades.push(`se aplicó la fecha manual ${fechaManual} a FECHA GUIA`);
+  return novedades;
+}
+
+function mesDeFecha(fecha){
+  const m=String(fecha || "").match(/^\d{2}\/(\d{2})\/(\d{2})$/);
+  return m ? `${m[1]}/${m[2]}` : "";
+}
+
+function mesesConsolidados(){
+  const meses=new Set();
+  todosLosTipos().forEach(t => (data[t] || []).forEach(r => {
+    const m=mesDeFecha(r["FECHA GUIA"]);
+    if (m) meses.add(m);
+  }));
+  return [...meses];
+}
+
+function nombreMes(mesYY){
+  const m=String(mesYY || "").match(/^(\d{2})\/(\d{2})$/);
+  if (!m) return "sin definir";
+  const nombres=["enero","febrero","marzo","abril","mayo","junio","julio","agosto","septiembre","octubre","noviembre","diciembre"];
+  const idx=Number(m[1])-1;
+  return idx >= 0 && idx < 12 ? `${nombres[idx]} 20${m[2]}` : mesYY;
+}
+
+function detectarCourierArchivo(json){
+  const valores=new Set();
+  json.forEach(row => {
+    Object.keys(row).forEach(k => {
+      if (normalizarHeader(k) === "COURIER" && !esVacio(row[k])) {
+        valores.add(normalizarNombreCourier(row[k]));
+      }
+    });
+  });
+  return [...valores].filter(Boolean);
+}
+
+function snapshotEstado(){
+  return JSON.parse(JSON.stringify({
+    data,
+    couriersCreados,
+    coloresCouriers,
+    tabActual,
+    timestamp:new Date().toISOString()
+  }));
+}
+
+function actualizarAuditoriaFechas(){
+  const btnUndo=document.getElementById("btnUndo");
+  if (btnUndo) btnUndo.disabled=!ultimaCargaUndo;
+}
+
+function escaparHTML(valor){
+  return String(valor ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#039;");
+}
+
+function mapearFila(row){
+  let nueva = {};
+  columnas.forEach(col => nueva[col] = "");
+
+  Object.keys(row).forEach(k => {
+    let key = normalizarHeader(k);
+    let value = row[k];
+
+    if (key === "NO GUIA" || key === "N GUIA" || key === "GUIA") nueva["NO GUIA"] = value;
+    else if (key === "FECHA GUIA") nueva["FECHA GUIA"] = formatearFecha(value);
+    else if (key === "COD DISTR" || key === "COD DISTR.") nueva["COD DISTR."] = value;
+    else if (key.includes("NOMBRE DESTINATARIO") || key.includes("DESTINATARIO")) nueva["NOMBRE DESTINATARIO"] = value;
+    else if (key.includes("DIRECCION ENVIO") || key === "DIRECCION") nueva["DIRECCION ENVIO"] = value;
+    else if (key === "BARRIO") nueva["BARRIO"] = value;
+    else if (key === "TELEFONO 1" || key === "TELEFONO1") nueva["TELEFONO 1"] = value;
+    else if (key === "TELEFONO 2" || key === "TELEFONO2") nueva["TELEFONO 2"] = value;
+    else if (key.includes("NUMERO DE ORDEN") || key === "NUMERO ORDEN" || key === "NO ORDEN") nueva["NUMERO DE ORDEN"] = value;
+    else if (key === "ORDER DATE" || key === "ORDERDATE") nueva["ORDER DATE"] = formatearFecha(value);
+    else if (key === "CIUDAD") nueva["CIUDAD"] = value;
+    else if (key === "PESO") nueva["PESO"] = value;
+    else if (key === "BULTOS") nueva["BULTOS"] = value;
+    else if (key.includes("VALOR DECLARADO") || key === "VALOR") nueva["Valor Declarado"] = value;
+    else if (key.includes("PROMESA DE ENTREGA") || key === "PROMESA ENTREGA") nueva["Promesa de Entrega"] = value;
+    else if (key === "COURIER") nueva["COURIER"] = value;
+    else if (key === "CANAL") nueva["CANAL"] = value;
+  });
+
+  return nueva;
+}
+
+function completarCanalSiVacio(fila, tipo){
+  if (!esVacio(fila["CANAL"])) return;
+  if (tipo === "SCG" || tipo === "TRANSPORTE") {
+    fila["CANAL"] = "SPO";
+  } else if (tipo === "GALAPAGOS") {
+    fila["CANAL"] = "HD";
+  }
+}
+
+function registrarCourier(){
+  if (!window.cloudReady || window.cloudBusy || (procesando && true)) { alert("Espera la sincronización o revisa el estado de Firebase."); return; }
+  const input = document.getElementById("nuevoCourier");
+  const nombre = normalizarNombreCourier(input.value);
+  const status = document.getElementById("status");
+
+  if (!nombre){
+    alert("Ingresa el nombre del courier.");
+    return;
+  }
+  if (TIPOS_FIJOS.includes(nombre)){
+    alert("Ese nombre ya existe como categoría fija.");
+    return;
+  }
+  if (couriersCreados.includes(nombre)){
+    status.innerHTML = `✔ ${escaparHTML(nombre)} ya está registrado.`;
+    input.value = "";
+    return;
+  }
+
+  couriersCreados.push(nombre);
+  data[nombre] = [];
+  obtenerColorCourier(nombre);
+  guardarLocal();
+  render();
+  ver(nombre);
+  input.value = "";
+  status.innerHTML = `✔ Courier ${escaparHTML(nombre)} registrado y guardado.`;
+}
+
+function eliminarCourierPorIndice(indice){
+  if (!window.cloudReady || window.cloudBusy || (procesando && true)) { alert("Espera la sincronización o revisa el estado de Firebase."); return; }
+  const nombre = couriersCreados[indice];
+  if (!nombre) return;
+
+  const cantidad = data[nombre]?.length || 0;
+  const mensaje = cantidad > 0
+    ? `¿Eliminar ${nombre}? También se eliminarán sus ${cantidad} registro(s) guardados.`
+    : `¿Eliminar el courier ${nombre}?`;
+
+  if (!confirm(mensaje)) return;
+
+  couriersCreados.splice(indice, 1);
+  delete data[nombre];
+  delete coloresCouriers[nombre];
+
+  if (tabActual === nombre) tabActual = "SCG";
+  guardarLocal();
+  render();
+  document.getElementById("status").innerHTML = `✔ Courier ${escaparHTML(nombre)} eliminado.`;
+}
+
+function procesar(){
+  if (!window.cloudReady || window.cloudBusy || (procesando && false)) { alert("Espera la sincronización o revisa el estado de Firebase."); return; }
+  if (procesando) return;
+
+  const fileInput=document.getElementById("fileInput");
+  const files=[...fileInput.files];
+  const tipo=tabActual;
+  const status=document.getElementById("status");
+  const fechaManual=fechaInputAFormato(document.getElementById("fechaManual").value);
+  const dateWarning=document.getElementById("dateWarning");
+  dateWarning.textContent="";
+
+  if (!files.length){ alert("Selecciona al menos un archivo."); return; }
+  if (!tipo || tipo === "TOTAL" || !data[tipo]){
+    alert("Selecciona primero la pestaña del courier donde deseas cargar el archivo.");
+    fileInput.value="";
+    return;
+  }
+
+  procesando=true;
+  status.classList.add("processing");
+  status.innerHTML=`⏳ Revisando ${files.length} archivo(s) antes de cargar...`;
+
+  const undoAntes=snapshotEstado();
+  let archivosProcesados=0, archivosOmitidos=0, filasNuevas=0, duplicados=0;
+  let novedadesFecha=[];
+
+  const leerArchivo=(file)=>new Promise((resolve)=>{
+    const reader=new FileReader();
+    reader.onload=function(e){
+      try{
+        const wb=XLSX.read(e.target.result,{type:'binary'});
+        const sheet=wb.Sheets[wb.SheetNames[0]];
+        let json=XLSX.utils.sheet_to_json(sheet,{defval:"",raw:true});
+
+        const prefijoEsperado=prefijoCourier(tipo);
+        if (prefijoEsperado){
+          const incompatibles=[];
+          json.forEach(r=>{
+            const filaTmp=mapearFila(r);
+            const guia=filaTmp["NO GUIA"];
+            if (!esVacio(guia) && !guiaCompatibleConCourier(tipo,guia)){
+              incompatibles.push({guia:limpiarGuia(guia), probable:courierProbablePorGuia(guia)});
+            }
+          });
+          if (incompatibles.length){
+            const muestra=incompatibles.slice(0,6).map(x=>`${x.guia}${x.probable ? ` (${x.probable})` : ""}`).join(", ");
+            const seguir=confirm(`⚠ POSIBLE COURIER INCORRECTO\n\nSeleccionaste: ${tipo}\nRegla esperada: la guía debe iniciar con ${prefijoEsperado}.\nSe detectaron ${incompatibles.length} guía(s) que no cumplen esa regla.\nEj.: ${muestra}\n\n¿Deseas cargar el archivo de todas formas en ${tipo}?\n\nSi fue un error, puedes usar “Deshacer última carga”.`);
+            if (!seguir){ archivosOmitidos++; resolve(); return; }
+          }
+        }
+
+        const couriersArchivo=detectarCourierArchivo(json);
+        if (couriersArchivo.length && !couriersArchivo.includes(normalizarNombreCourier(tipo))){
+          const texto=couriersArchivo.join(", ");
+          const seguir=confirm(`⚠ POSIBLE COURIER INCORRECTO\n\nSeleccionaste: ${tipo}\nEl archivo indica: ${texto}\n\n¿Deseas cargarlo de todas formas en ${tipo}?\n\nCancelar = no se cargará este archivo.`);
+          if (!seguir){ archivosOmitidos++; resolve(); return; }
+        }
+
+        const info=extraerInfoFechasJson(json,fechaManual);
+        if (!fechaManual && (info.vacias || info.invalidas)){
+          alert(`⚠ FECHA REQUERIDA\n\n${file.name}\nSin fecha: ${info.vacias}\nNo reconocidas: ${info.invalidas}\n\nPara cargar esta base, coloca la fecha correcta en “Fecha del archivo (opcional)” y vuelve a seleccionar el archivo.`);
+          archivosOmitidos++; resolve(); return;
+        }
+
+        const fechasActuales=[...new Set(todosLosTipos().flatMap(t=>(data[t] || []).map(r=>formatearFecha(r["FECHA GUIA"])).filter(Boolean)))];
+        const fechasArchivo=[...new Set(json.map(r=>fechaManual || formatearFecha(mapearFila(r)["FECHA GUIA"])).filter(Boolean))];
+        const fechasNuevas=fechasArchivo.filter(f=>!fechasActuales.includes(f));
+        if (fechasActuales.length && fechasNuevas.length){
+          const existentes=fechasActuales.slice(0,8).join(", ");
+          const nuevas=fechasNuevas.slice(0,8).join(", ");
+          const seguir=confirm(`⚠ FECHA DIFERENTE A LA YA REGISTRADA\n\nFechas existentes: ${existentes}${fechasActuales.length>8 ? "..." : ""}\nFecha(s) del archivo: ${nuevas}${fechasNuevas.length>8 ? "..." : ""}\n\n¿Deseas cargar el archivo de todas formas?\n\nSi fue un error, puedes usar “Deshacer última carga”.`);
+          if (!seguir){ archivosOmitidos++; resolve(); return; }
+        }
+
+        const novedadesArchivo=revisarFechas(json,fechaManual);
+        if (novedadesArchivo.length) novedadesFecha.push(`${file.name}: ${novedadesArchivo.join(", ")}`);
+
+        json.forEach(r=>{
+          const fila=mapearFila(r);
+          if (fechaManual) fila["FECHA GUIA"]=fechaManual;
+          fila["COURIER"]=tipo;
+          completarCanalSiVacio(fila,tipo);
+          const existe=data[tipo].some(d=>
+            String(d["NUMERO DE ORDEN"]).trim()===String(fila["NUMERO DE ORDEN"]).trim() &&
+            String(d["NO GUIA"]).trim()===String(fila["NO GUIA"]).trim() &&
+            String(d["COURIER"]).trim()===String(fila["COURIER"]).trim()
+          );
+          if (!existe){ data[tipo].push(fila); filasNuevas++; }
+          else duplicados++;
+        });
+        archivosProcesados++;
+      } catch(err){
+        console.error(err);
+        alert(`No se pudo procesar ${file.name}.`);
+        archivosOmitidos++;
+      }
+      resolve();
+    };
+    reader.onerror=function(){ archivosOmitidos++; resolve(); };
+    reader.readAsBinaryString(file);
+  });
+
+  (async()=>{
+    for (const file of files) await leerArchivo(file);
+
+    if (archivosProcesados > 0){
+      ultimaCargaUndo=undoAntes;
+      guardarLocal();
+      render();
+      ver(tipo);
+    }
+
+    try{
+      status.classList.remove("processing");
+      if (archivosProcesados > 0){
+        status.innerHTML=`✔ Carga completada: ${archivosProcesados} archivo(s) | Nuevos: ${filasNuevas} | Duplicados omitidos: ${duplicados}${archivosOmitidos ? ` | Archivos no cargados: ${archivosOmitidos}` : ""}`;
+      } else {
+        status.innerHTML="Carga cancelada. No se realizaron cambios.";
+      }
+      if (novedadesFecha.length){
+        dateWarning.innerHTML=`⚠ Revisión de fechas: ${novedadesFecha.map(escaparHTML).join(" | ")}`;
+      } else if (archivosProcesados > 0){
+        dateWarning.innerHTML="✔ Fechas revisadas sin novedades.";
+      }
+      actualizarAuditoriaFechas();
+    } finally {
+      // Siempre liberar el flujo para que el siguiente archivo pueda cargarse.
+      fileInput.value="";
+      procesando=false;
+      status.classList.remove("processing");
+    }
+  })().catch(err=>{
+    console.error("Error finalizando la carga:", err);
+    status.classList.remove("processing");
+    status.innerHTML="⚠ Ocurrió un error al finalizar la carga. Puedes volver a seleccionar el archivo.";
+    fileInput.value="";
+    procesando=false;
+  });
+}
+
+function deshacerUltimaCarga(){
+  if (!window.cloudReady || window.cloudBusy || (procesando && true)) { alert("Espera la sincronización o revisa el estado de Firebase."); return; }
+  if (!ultimaCargaUndo){ alert("No hay una carga reciente para deshacer."); return; }
+  if (!confirm("¿Deshacer la última carga y volver exactamente al estado anterior?")) return;
+  const snap=ultimaCargaUndo;
+  data=JSON.parse(JSON.stringify(snap.data));
+  couriersCreados=[...(snap.couriersCreados || [])];
+  coloresCouriers={...(snap.coloresCouriers || {})};
+  tabActual=snap.tabActual || "SCG";
+  ultimaCargaUndo=null;
+  guardarLocal();
+  render();
+  document.getElementById("status").innerHTML="↶ Última carga deshecha correctamente.";
+  document.getElementById("dateWarning").textContent="";
+  actualizarAuditoriaFechas();
+}
+
+function fechaCorreccionActual(){
+  const f=fechaInputAFormato(document.getElementById("fechaCorreccion").value);
+  if (!f) alert("Selecciona primero la fecha correcta.");
+  return f;
+}
+
+function corregirFechasFaltantes(){
+  if (!window.cloudReady || window.cloudBusy || (procesando && true)) { alert("Espera la sincronización o revisa el estado de Firebase."); return; }
+  const f=fechaCorreccionActual(); if (!f) return;
+  const tipo=tabActual;
+  if (!tipo || !data[tipo]) return;
+  let cantidad=0;
+  (data[tipo] || []).forEach(r=>{
+    if (esVacio(r["FECHA GUIA"]) || !formatearFecha(r["FECHA GUIA"])){
+      r["FECHA GUIA"]=f; cantidad++;
+    }
+  });
+  if (!cantidad){ alert(`No hay fechas faltantes o inválidas en ${tipo}.`); return; }
+  guardarLocal(); render(); ver(tipo);
+  document.getElementById("status").innerHTML=`✔ ${cantidad} fecha(s) corregida(s) en ${escaparHTML(tipo)} con ${f}.`;
+  actualizarAuditoriaFechas();
+}
+
+function corregirFechasFueraDeMes(){
+  if (!window.cloudReady || window.cloudBusy || (procesando && true)) { alert("Espera la sincronización o revisa el estado de Firebase."); return; }
+  const f=fechaCorreccionActual(); if (!f) return;
+  const tipo=tabActual;
+  if (!tipo || !data[tipo]) return;
+  const mesObjetivo=mesDeFecha(f);
+  const afectados=(data[tipo] || []).filter(r=>{
+    const actual=formatearFecha(r["FECHA GUIA"]);
+    return !actual || mesDeFecha(actual)!==mesObjetivo;
+  }).length;
+  if (!afectados){ alert(`Todas las fechas de ${tipo} ya pertenecen a ${nombreMes(mesObjetivo)}.`); return; }
+  if (!confirm(`Se cambiarán ${afectados} registro(s) de ${tipo} que estén sin fecha, con fecha inválida o fuera de ${nombreMes(mesObjetivo)}.\n\nTodos esos registros quedarán con la fecha ${f}.\n\n¿Continuar?`)) return;
+  (data[tipo] || []).forEach(r=>{
+    const actual=formatearFecha(r["FECHA GUIA"]);
+    if (!actual || mesDeFecha(actual)!==mesObjetivo) r["FECHA GUIA"]=f;
+  });
+  guardarLocal(); render(); ver(tipo);
+  document.getElementById("status").innerHTML=`✔ ${afectados} fecha(s) fuera de mes corregida(s) en ${escaparHTML(tipo)}.`;
+  document.getElementById("dateWarning").textContent="";
+  actualizarAuditoriaFechas();
+}
+
+function todosLosTipos(){
+  return [...TIPOS_FIJOS, ...couriersCreados];
+}
+
+function totalRegistros(){
+  return todosLosTipos().reduce((total, t) => total + (data[t]?.length || 0), 0);
+}
+
+function renderSelector(){
+  // Selector de courier eliminado: la pestaña activa define el courier de carga.
+}
+
+function renderCourierManager(){
+  const cont = document.getElementById("courierList");
+  if (!cont) return;
+
+  if (!couriersCreados.length){
+    cont.innerHTML = `<div class="empty-couriers">No hay couriers creados todavía.</div>`;
+    return;
+  }
+
+  cont.innerHTML = `<div class="courier-list">${couriersCreados.map((t, i) => {
+    const color = obtenerColorCourier(t);
+    return `<div class="courier-chip">
+      <span class="courier-dot" style="background:${color}"></span>
+      <span class="courier-name">${escaparHTML(t)}</span>
+      <button class="btn-delete-courier" onclick="eliminarCourierPorIndice(${i})">Eliminar</button>
+    </div>`;
+  }).join("")}</div>`;
+}
+
+function renderKPIs(){
+  const summary = document.getElementById("summary");
+  let html = "";
+
+  TIPOS_FIJOS.forEach(t => {
+    html += `<div class="kpi"><div class="label">${escaparHTML(t)}</div><div class="value">${data[t].length}</div></div>`;
+  });
+
+  couriersCreados.forEach(t => {
+    const color = obtenerColorCourier(t);
+    html += `<div class="kpi" style="border-color:${color}"><div class="label">${escaparHTML(t)}</div><div class="value" style="color:${color}">${data[t]?.length || 0}</div></div>`;
+  });
+
+  html += `<div class="kpi"><div class="label">Consolidado General</div><div class="value">${totalRegistros()}</div></div>`;
+  summary.innerHTML = html;
+}
+
+function construirTabla(registros, titulo, color){
+  const hColor = color || "var(--ofi-dark-green)";
+  // En pantalla CANAL se muestra junto a NO GUIA para agilizar la revisión.
+  // El orden original de columnas se conserva al exportar a Excel.
+  const columnasVista = ["NO GUIA", "CANAL", ...columnas.filter(c => c !== "NO GUIA" && c !== "CANAL")];
+  const invalidas=registros.filter(r=>{
+    const c=r["COURIER"] || titulo;
+    return !guiaCompatibleConCourier(c,r["NO GUIA"]);
+  }).length;
+  let html = `
+    <div class="card">
+      <div class="panel-title">
+        <h3 style="color:${hColor}">${escaparHTML(titulo)}</h3>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <span class="tag" style="color:${hColor};border-color:${hColor};opacity:.88">${ultimaFechaRegistros(registros) ? `Cargado hasta ${escaparHTML(ultimaFechaRegistros(registros))}` : "Sin cargas"}</span>
+          <span class="tag" style="color:${invalidas ? '#c0392b' : hColor};border-color:${invalidas ? '#e74c3c' : hColor}">${registros.length} registros${invalidas ? ` · ⚠ ${invalidas} revisar courier` : ""}</span>
+        </div>
+      </div>
+      <div class="canal-tools">
+        <span class="canal-label">Asignar CANAL a seleccionados:</span>
+        <button class="btn-canal" onclick="aplicarCanalSeleccionado('SPO')">SPO</button>
+        <button class="btn-canal" onclick="aplicarCanalSeleccionado('HD')">HD</button>
+        <button class="btn-canal" onclick="aplicarCanalSeleccionado('PUP')">PUP</button>
+        <span class="quick-select-hint">Selección rápida: arrastra sobre las casillas o usa Shift + clic para marcar un rango.</span>
+      </div>
+      <div class="table-tools">
+        <div class="table-filter-group">
+          <label>FECHA GUIA</label>
+          <select class="filtro-fecha" onchange="filtrarTablaCourier(this)">
+            <option value="">Todos los días</option>
+            ${[...new Set(registros.map(r => String(r["FECHA GUIA"] || "").trim()).filter(Boolean))]
+              .sort((a,b) => fechaComparable(a)-fechaComparable(b))
+              .map(f => `<option value="${escaparHTML(f)}">${escaparHTML(f)}</option>`).join("")}
+          </select>
+          <span class="filter-count">${registros.length} visibles</span>
+        </div>
+        <div class="table-filter-group">
+          <button class="btn-vacios" data-solo-vacios="false" onclick="toggleVerVacios(this)">Vacíos CANAL (${registros.filter(r => esVacio(r["CANAL"])).length})</button>
+        </div>
+      </div>
+      <div class="top-scroll" aria-label="Desplazamiento horizontal superior"><div class="top-scroll-inner"></div></div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th class="select-col sticky-select"><input type="checkbox" class="select-all-canal" title="Seleccionar todos" onchange="seleccionarTodosCanal(this)"></th>
+              ${columnasVista.map(c => {
+                const cls = c === 'NO GUIA' ? 'sticky-guia' : c === 'CANAL' ? 'sticky-canal' : '';
+                if (c === 'FECHA GUIA') {
+                  return `<th class="${cls}"><button class="th-sort" data-dir="none" onclick="ordenarFechaHeader(this)" title="Ordenar FECHA GUIA">FECHA GUIA <span class="sort-indicator">↕</span></button></th>`;
+                }
+                if (c === 'COD DISTR.') {
+                  return `<th class="${cls}"><button class="th-sort" data-dir="none" onclick="ordenarCodDistrHeader(this)" title="Ordenar COD DISTR.">COD DISTR. <span class="sort-indicator">↕</span></button></th>`;
+                }
+                return `<th class="${cls}">${escaparHTML(c)}</th>`;
+              }).join("")}
+            </tr>
+          </thead>
+          <tbody>
+  `;
+
+  registros.forEach((r, index) => {
+    const courierFila=r["COURIER"] || titulo;
+    const warning=!guiaCompatibleConCourier(courierFila,r["NO GUIA"]);
+    const codDistr = String(r["COD DISTR."] ?? "").trim();
+    const fechaGuia = String(r["FECHA GUIA"] ?? "").trim();
+    const canalFila = String(r["CANAL"] ?? "").trim();
+    html += `<tr data-cod-distr="${escaparHTML(codDistr)}" data-fecha-guia="${escaparHTML(fechaGuia)}" data-canal="${escaparHTML(canalFila)}"${warning ? ' class="row-courier-warning" title="La guía no coincide con el consecutivo esperado para este courier"' : ''}>`;
+    html += `<td class="select-col sticky-select"><input type="checkbox" class="row-select" data-row-index="${index}" onchange="actualizarEstiloSeleccion(this)"></td>`;
+    columnasVista.forEach(c => {
+      const stickyClass = c === "NO GUIA" ? "sticky-guia" : c === "CANAL" ? "sticky-canal" : "";
+      html += `<td class="${stickyClass}">${escaparHTML(r[c] ?? "")}</td>`;
+    });
+    html += "</tr>";
+  });
+
+  html += `
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
+  return html;
+}
+
+function sincronizarBarrasHorizontales(){
+  document.querySelectorAll('.card').forEach(card => {
+    const top = card.querySelector('.top-scroll');
+    const inner = card.querySelector('.top-scroll-inner');
+    const wrap = card.querySelector('.table-wrap');
+    const table = wrap?.querySelector('table');
+    if (!top || !inner || !wrap || !table) return;
+
+    inner.style.width = `${table.scrollWidth}px`;
+    let syncing = false;
+
+    top.addEventListener('scroll', () => {
+      if (syncing) return;
+      syncing = true;
+      wrap.scrollLeft = top.scrollLeft;
+      syncing = false;
+    });
+
+    wrap.addEventListener('scroll', () => {
+      if (syncing) return;
+      syncing = true;
+      top.scrollLeft = wrap.scrollLeft;
+      syncing = false;
+    });
+  });
+}
+
+let ultimaCasillaSeleccionada = null;
+let seleccionArrastreActiva = false;
+let valorArrastre = true;
+
+function actualizarEstiloSeleccion(chk){
+  const tr = chk.closest('tr');
+  if (tr) tr.classList.toggle('quick-selected', chk.checked);
+}
+
+function casillasVisiblesDelPanel(panel){
+  return [...panel.querySelectorAll('tbody tr')]
+    .filter(tr => tr.style.display !== 'none')
+    .map(tr => tr.querySelector('.row-select'))
+    .filter(Boolean);
+}
+
+function activarSeleccionRapida(){
+  document.querySelectorAll('[id$="_PANEL"]').forEach(panel => {
+    panel.querySelectorAll('.row-select').forEach(chk => {
+      chk.onmousedown = function(e){
+        if (e.button !== 0) return;
+        e.preventDefault();
+
+        if (e.shiftKey && ultimaCasillaSeleccionada && ultimaCasillaSeleccionada.closest('[id$="_PANEL"]') === panel){
+          const visibles = casillasVisiblesDelPanel(panel);
+          const a = visibles.indexOf(ultimaCasillaSeleccionada);
+          const b = visibles.indexOf(chk);
+          if (a >= 0 && b >= 0){
+            const inicio = Math.min(a,b);
+            const fin = Math.max(a,b);
+            const nuevoValor = !chk.checked;
+            visibles.slice(inicio, fin + 1).forEach(c => {
+              c.checked = nuevoValor;
+              actualizarEstiloSeleccion(c);
+            });
+            ultimaCasillaSeleccionada = chk;
+            return;
+          }
+        }
+
+        seleccionArrastreActiva = true;
+        valorArrastre = !chk.checked;
+        chk.checked = valorArrastre;
+        actualizarEstiloSeleccion(chk);
+        ultimaCasillaSeleccionada = chk;
+      };
+
+      chk.onmouseenter = function(){
+        if (!seleccionArrastreActiva) return;
+        chk.checked = valorArrastre;
+        actualizarEstiloSeleccion(chk);
+        ultimaCasillaSeleccionada = chk;
+      };
+    });
+  });
+}
+
+document.addEventListener('mouseup', () => { seleccionArrastreActiva = false; });
+
+function seleccionarTodosCanal(master){
+  const panel = master.closest('[id$="_PANEL"]');
+  if (!panel) return;
+  panel.querySelectorAll('tbody tr').forEach(tr => {
+    if (tr.style.display !== 'none') {
+      const chk = tr.querySelector('.row-select');
+      if (chk) { chk.checked = master.checked; actualizarEstiloSeleccion(chk); }
+    }
+  });
+}
+
+function fechaComparable(valor){
+  const t = String(valor || '').trim();
+  const m = t.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2}|\d{4})$/);
+  if (!m) return Number.MAX_SAFE_INTEGER;
+  let y = Number(m[3]);
+  if (y < 100) y += 2000;
+  return new Date(y, Number(m[2]) - 1, Number(m[1])).getTime();
+}
+
+function ultimaFechaRegistros(registros){
+  const fechas = (registros || [])
+    .map(r => formatearFecha(r["FECHA GUIA"]))
+    .filter(Boolean)
+    .sort((a,b) => fechaComparable(a) - fechaComparable(b));
+  return fechas.length ? fechas[fechas.length - 1] : "";
+}
+
+function aplicarFiltrosTabla(panel){
+  if (!panel) return;
+  const select = panel.querySelector('.filtro-fecha');
+  const fecha = select ? select.value : '';
+  const btnVacios = panel.querySelector('.btn-vacios');
+  const soloVacios = btnVacios?.dataset.soloVacios === 'true';
+  let visibles = 0;
+
+  panel.querySelectorAll('tbody tr').forEach(tr => {
+    const coincideFecha = !fecha || tr.dataset.fechaGuia === fecha;
+    const canalVacio = !String(tr.dataset.canal || '').trim();
+    const mostrar = coincideFecha && (!soloVacios || canalVacio);
+    tr.style.display = mostrar ? '' : 'none';
+    const chk = tr.querySelector('.row-select');
+    if (!mostrar && chk) chk.checked = false;
+    if (mostrar) visibles++;
+  });
+
+  const master = panel.querySelector('.select-all-canal');
+  if (master) master.checked = false;
+  const contador = panel.querySelector('.filter-count');
+  if (contador) contador.textContent = `${visibles} visibles`;
+}
+
+function filtrarTablaCourier(select){
+  aplicarFiltrosTabla(select.closest('[id$="_PANEL"]'));
+}
+
+function toggleVerVacios(btn){
+  const panel = btn.closest('[id$="_PANEL"]');
+  if (!panel) return;
+  const activar = btn.dataset.soloVacios !== 'true';
+  btn.dataset.soloVacios = activar ? 'true' : 'false';
+  btn.classList.toggle('active', activar);
+  const totalVacios = [...panel.querySelectorAll('tbody tr')].filter(tr => !String(tr.dataset.canal || '').trim()).length;
+  btn.textContent = activar ? `Ver todos (${totalVacios} vacíos)` : `Vacíos CANAL (${totalVacios})`;
+  aplicarFiltrosTabla(panel);
+}
+
+function ordenarFechaHeader(btn){
+  const actual = btn.dataset.dir || 'none';
+  const siguiente = actual === 'asc' ? 'desc' : 'asc';
+  btn.dataset.dir = siguiente;
+  const indicador = btn.querySelector('.sort-indicator');
+  if (indicador) indicador.textContent = siguiente === 'asc' ? '↑' : '↓';
+
+  const panel = btn.closest('[id$="_PANEL"]');
+  const tbody = panel?.querySelector('tbody');
+  if (!tbody) return;
+  const filas = [...tbody.querySelectorAll('tr')];
+  filas.sort((a,b) => {
+    const fa = fechaComparable(a.dataset.fechaGuia || '');
+    const fb = fechaComparable(b.dataset.fechaGuia || '');
+    return siguiente === 'desc' ? fb - fa : fa - fb;
+  });
+  filas.forEach(f => tbody.appendChild(f));
+}
+
+function valorCodDistr(texto){
+  const limpio = String(texto || '').trim();
+  const n = Number(limpio.replace(/[^0-9.-]/g,''));
+  return Number.isFinite(n) ? n : limpio.toUpperCase();
+}
+
+function ordenarCodDistrHeader(btn){
+  const actual = btn.dataset.dir || 'none';
+  const siguiente = actual === 'asc' ? 'desc' : 'asc';
+  btn.dataset.dir = siguiente;
+  const indicador = btn.querySelector('.sort-indicator');
+  if (indicador) indicador.textContent = siguiente === 'asc' ? '↑' : '↓';
+  ordenarCodDistr(btn, siguiente);
+}
+
+function ordenarCodDistr(btn, direccion){
+  const panel = btn.closest('[id$="_PANEL"]');
+  if (!panel) return;
+  const tbody = panel.querySelector('tbody');
+  if (!tbody) return;
+  const filas = [...tbody.querySelectorAll('tr')];
+  filas.sort((a,b) => {
+    const va = valorCodDistr(a.dataset.codDistr);
+    const vb = valorCodDistr(b.dataset.codDistr);
+    let cmp;
+    if (typeof va === 'number' && typeof vb === 'number') cmp = va - vb;
+    else cmp = String(va).localeCompare(String(vb), 'es', {numeric:true, sensitivity:'base'});
+    return direccion === 'desc' ? -cmp : cmp;
+  });
+  filas.forEach(f => tbody.appendChild(f));
+}
+
+function aplicarCanalSeleccionado(canal){
+  if (!window.cloudReady || window.cloudBusy || (procesando && true)) { alert("Espera la sincronización o revisa el estado de Firebase."); return; }
+  if (!['SPO','HD','PUP'].includes(canal)) return;
+
+  const panel = document.getElementById(`${tabActual}_PANEL`);
+  if (!panel) return;
+
+  const seleccionados = [...panel.querySelectorAll('.row-select:checked')];
+  if (!seleccionados.length){
+    alert('Selecciona al menos un registro para asignar el canal.');
+    return;
+  }
+
+  const registros = tabActual === 'TOTAL'
+    ? todosLosTipos().flatMap(t => data[t] || [])
+    : (data[tabActual] || []);
+
+  seleccionados.forEach(chk => {
+    const index = Number(chk.dataset.rowIndex);
+    if (Number.isInteger(index) && registros[index]) registros[index]['CANAL'] = canal;
+  });
+
+  guardarLocal();
+  render();
+  ver(tabActual);
+  document.getElementById('status').innerHTML = `✔ Canal ${canal} asignado a ${seleccionados.length} registro(s).`;
+}
+
+function renderTabs(){
+  const tabs = document.getElementById("tabs");
+  let html = "";
+
+  TIPOS_FIJOS.forEach(t => {
+    html += `<button class="btn-tab" id="btn-${t}" onclick="ver('${t}')">${escaparHTML(t)}</button>`;
+  });
+
+  couriersCreados.forEach(t => {
+    const color = obtenerColorCourier(t);
+    const textColor = textoColorFondo(color);
+    html += `<button class="btn-tab courier-tab" id="btn-${t}" onclick="ver('${t}')" style="--tab-color:${color};--tab-text:${textColor}">${escaparHTML(t)}</button>`;
+  });
+
+  html += `<button class="btn-tab" id="btn-TOTAL" onclick="ver('TOTAL')">CONSOLIDADO</button>`;
+  tabs.innerHTML = html;
+}
+
+function render(){
+  renderSelector();
+  renderDestinoCorreccion();
+  renderCourierManager();
+  renderKPIs();
+  renderTabs();
+
+  let cont = document.getElementById("tablas");
+  let html = "";
+
+  TIPOS_FIJOS.forEach((t, index) => {
+    html += `<div id="${t}_PANEL" class="${index === 0 ? "" : "hidden"}">${construirTabla(data[t], t)}</div>`;
+  });
+
+  couriersCreados.forEach(t => {
+    html += `<div id="${t}_PANEL" class="hidden">${construirTabla(data[t] || [], t, obtenerColorCourier(t))}</div>`;
+  });
+
+  const total = todosLosTipos().flatMap(t => data[t] || []);
+  html += `<div id="TOTAL_PANEL" class="hidden">${construirTabla(total, "CONSOLIDADO GENERAL")}</div>`;
+  cont.innerHTML = html;
+  activarSeleccionRapida();
+  requestAnimationFrame(sincronizarBarrasHorizontales);
+
+  const destino = tabActual === "TOTAL" || todosLosTipos().includes(tabActual) ? tabActual : "SCG";
+  ver(destino);
+  actualizarAuditoriaFechas();
+  auditarCourierSeleccionado();
+}
+
+function ver(tab){
+  [...todosLosTipos(), "TOTAL"].forEach(p => {
+    document.getElementById(`${p}_PANEL`)?.classList.add("hidden");
+    document.getElementById(`btn-${p}`)?.classList.remove("active");
+  });
+
+  document.getElementById(`${tab}_PANEL`)?.classList.remove("hidden");
+  document.getElementById(`btn-${tab}`)?.classList.add("active");
+  tabActual = tab;
+  if (tab !== "TOTAL" && todosLosTipos().includes(tab)) {
+    const sel=document.getElementById("tipo");
+    if (sel) sel.value=tab;
+  }
+  actualizarAuditoriaFechas();
+  auditarCourierSeleccionado();
+}
+
+function nombreHojaSeguro(nombre, usados){
+  let base = String(nombre).replace(/[\\\/?*\[\]:]/g, "_").substring(0,31) || "HOJA";
+  let candidato = base;
+  let n = 2;
+  while (usados.has(candidato)) {
+    const sufijo = `_${n++}`;
+    candidato = base.substring(0, 31 - sufijo.length) + sufijo;
+  }
+  usados.add(candidato);
+  return candidato;
+}
+
+function crearHojaExportacion(arr){
+  const filas = arr.map(r => columnas.map(c => r[c] ?? ""));
+  const ws = XLSX.utils.aoa_to_sheet([columnas, ...filas]);
+  ["FECHA GUIA", "ORDER DATE"].forEach(nombreCol => {
+    const col = columnas.indexOf(nombreCol);
+    if (col < 0) return;
+    for (let row = 1; row <= filas.length; row++){
+      const ref = XLSX.utils.encode_cell({r:row, c:col});
+      const valor = filas[row-1][col];
+      const fecha = fechaFormatoAJS(valor);
+      if (fecha){
+        ws[ref] = {t:"d", v:fecha, z:"dd/mm/yy"};
+      } else if (valor){
+        ws[ref] = {t:"s", v:String(valor)};
+      }
+    }
+  });
+  return ws;
+}
+
+function exportar(){
+  let wb = XLSX.utils.book_new();
+  const usados = new Set();
+
+  todosLosTipos().forEach(t => {
+    XLSX.utils.book_append_sheet(
+      wb,
+      crearHojaExportacion(data[t] || []),
+      nombreHojaSeguro(t, usados)
+    );
+  });
+
+  const total = todosLosTipos().flatMap(t => data[t] || []);
+  XLSX.utils.book_append_sheet(wb, crearHojaExportacion(total), nombreHojaSeguro("CONSOLIDADO", usados));
+  XLSX.writeFile(wb, "Consolidado_Couriers.xlsx", {cellDates:true});
+}
+
+function limpiar(){
+  if (!window.cloudReady || window.cloudBusy || (procesando && true)) { alert("Espera la sincronización o revisa el estado de Firebase."); return; }
+  if(confirm("¿Seguro que deseas borrar toda la información cargada?")){
+    data = {
+      SCG: [],
+      TRANSPORTE: [],
+      GALAPAGOS: []
+    };
+    couriersCreados.forEach(c => data[c] = []);
+    ultimaCargaUndo = null;
+    guardarLocal();
+    tabActual = "SCG";
+    render();
+    document.getElementById("status").innerHTML = "Información eliminada correctamente. Los couriers registrados se mantienen.";
+    document.getElementById("dateWarning").textContent = "";
+    ver("SCG");
+    actualizarAuditoriaFechas();
+  }
+}
+
+function activarProcesamientoAutomatico(){
+  const fileInput = document.getElementById("fileInput");
+  fileInput.addEventListener("change", function(){
+    if (this.files && this.files.length){
+      procesar();
+    }
+  });
+  document.getElementById("tipo")?.addEventListener("change", actualizarAuditoriaFechas);
+}
+
+async function iniciarSistema(){
+  activarProcesamientoAutomatico();
+  document.getElementById("tipo")?.addEventListener("change", ()=>{ actualizarAuditoriaFechas(); auditarCourierSeleccionado(); });
+  document.getElementById("status").innerHTML = "Cargando información guardada...";
+  const habiaData = await window.cloudLoad();
+  render();
+  ver("SCG");
+
+  if(habiaData){
+    document.getElementById("status").innerHTML = "✔ Información recuperada desde Firebase.";
+  }else{
+    document.getElementById("status").innerHTML = "Sin información guardada todavía.";
+  }
+  actualizarAuditoriaFechas();
+}
+
+
+</script>
+<script type="module">
+import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
+import {getAuth,signInWithEmailAndPassword,onAuthStateChanged,signOut} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
+import {getFirestore,collection,doc,getDocsFromServer,getDocFromServer,runTransaction} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
+const app=initializeApp({apiKey:"AIzaSyAOwG7-JYAD4l35GTWXEfDez4B0M0O3GJ8",authDomain:"provisiong-courier.firebaseapp.com",projectId:"provisiong-courier",storageBucket:"provisiong-courier.firebasestorage.app",messagingSenderId:"63887507227",appId:"1:63887507227:web:466d8c431422fcc90bddbe"});
+const auth=getAuth(app), db=getFirestore(app), root=doc(db,'consolidador','estado'), rows=collection(root,'registros');
+let baseline=new Map(), revision=0, meta='';
+const status=t=>document.getElementById('cloudStatus').textContent=t;
+const digest=async t=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(t))),x=>x.toString(16).padStart(2,'0')).join('');
+async function flatten(p){const m=new Map();for(const [tipo,arr] of Object.entries(p.data)){const counts=new Map();for(const fila of arr){const key=JSON.stringify([tipo,String(fila['NO GUIA']??'').trim(),String(fila['NUMERO DE ORDEN']??'').trim()]);const n=counts.get(key)||0;counts.set(key,n+1);const id=await digest(key+'|'+n);m.set(id,{tipo,fila});}}return m;}
+window.cloudLoad=async()=>{const a=await getDocFromServer(root);const q=await getDocsFromServer(rows);const b=await getDocFromServer(root);if((a.data()?.revision||0)!==(b.data()?.revision||0))throw Error('La base cambió durante la lectura. Recarga.');revision=b.data()?.revision||0;baseline=new Map(q.docs.map(d=>[d.id,d.data()]));const config=b.data()?.config||{couriersCreados:[],coloresCouriers:{}};meta=JSON.stringify(config);const p={data:{SCG:[],TRANSPORTE:[],GALAPAGOS:[]},...config,ultimaCargaUndo:null};for(const {tipo,fila} of baseline.values())(p.data[tipo]??=[]).push(fila);aplicarEstadoGuardado(p);await guardarEstadoIndexedDB(p);window.cloudReady=true;status('Firebase conectado · datos confirmados');return b.exists();};
+window.cloudSave=async p=>{try{status('Sincronizando cambios…');const next=await flatten(p);const config={couriersCreados:p.couriersCreados,coloresCouriers:p.coloresCouriers};const changes=[];for(const [id,v] of next)if(JSON.stringify(v)!==JSON.stringify(baseline.get(id)))changes.push([id,v]);for(const id of baseline.keys())if(!next.has(id))changes.push([id,null]);if(!changes.length&&meta===JSON.stringify(config)){status('Firebase · sin cambios');return;}if(changes.length>450)throw Error('La operación supera 450 cambios. Exporta respaldo y divide la carga.');await runTransaction(db,async tx=>{const snap=await tx.get(root);if((snap.data()?.revision||0)!==revision)throw Error('Otro usuario modificó la base. Exporta respaldo antes de recargar.');for(const [id,v] of changes){const ref=doc(rows,id);if(v)tx.set(ref,v);else tx.delete(ref);}tx.set(root,{revision:revision+1,config});});revision++;baseline=next;meta=JSON.stringify(config);status('Firebase · guardado confirmado ('+changes.length+' cambios)');}catch(e){window.cloudReady=false;status('NO SINCRONIZADO · '+e.message+' · Exporta respaldo antes de recargar.');throw e;}};
+document.getElementById('loginBtn').onclick=async()=>{try{await signInWithEmailAndPassword(auth,document.getElementById('email').value,document.getElementById('password').value);}catch(e){document.getElementById('loginStatus').textContent=e.message;}};
+onAuthStateChanged(auth,async user=>{if(!user)return;try{await iniciarSistema();document.getElementById('loginBox').hidden=true;document.getElementById('workspace').hidden=false;}catch(e){document.getElementById('loginStatus').textContent='No se pudo abrir Firebase: '+e.message;}});
+</script></body>
+</html>
