@@ -700,6 +700,12 @@
     <div class="date-warning" id="dateWarning"></div>
     <div class="status" id="status">Cargando información guardada...</div>
     <div class="note" id="cloudStatus">Firebase: conectando automáticamente…</div><button class="btn-tab" onclick="actualizarDesdeNube()">Actualizar desde nube</button>
+    <div class="note" style="margin-top:10px;padding:10px 12px;border:1px solid #cce4da;border-radius:9px;background:#edf7f1;color:#165d49">
+      <strong>Publicación automática · Distribución</strong>
+      <div id="tgDistStatus" role="status" aria-live="polite">Se activa al confirmar la información de Transporte y Galápagos.</div>
+      <div id="tgDistUid" style="overflow-wrap:anywhere;user-select:all" hidden></div>
+      <button type="button" class="btn-tab" id="tgDistRetry" hidden style="display:none">Reintentar publicación confirmada / vincular equipo</button>
+    </div>
   </div>
 
   <div class="tabs" id="tabs"></div>
@@ -1993,9 +1999,9 @@ async function iniciarSistema(){
 
 </script>
 <script type="module">
-import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
-import {getAuth,signInAnonymously} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
-import {getFirestore,collection,doc,getDocsFromServer,getDocFromServer,runTransaction} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
+import {initializeApp,getApps} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
+import {getAuth,signInAnonymously,setPersistence,browserLocalPersistence} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
+import {getFirestore,collection,doc,getDocsFromServer,getDocFromServer,runTransaction,query,limit,serverTimestamp} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 const app=initializeApp({apiKey:"AIzaSyAOwG7-JYAD4l35GTWXEfDez4B0M0O3GJ8",authDomain:"provisiong-courier.firebaseapp.com",projectId:"provisiong-courier",storageBucket:"provisiong-courier.firebasestorage.app",messagingSenderId:"63887507227",appId:"1:63887507227:web:466d8c431422fcc90bddbe"});
 const auth=getAuth(app), db=getFirestore(app), root=doc(db,'consolidador','estado'), rows=collection(root,'registros');
 let baseline=new Map(), revision=0, meta='';
@@ -2003,11 +2009,154 @@ const canonical=v=>JSON.stringify(v, (k,x)=>x&&typeof x==='object'&&!Array.isArr
 const status=t=>document.getElementById('cloudStatus').textContent=t;
 const digest=async t=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(t))),x=>x.toString(16).padStart(2,'0')).join('');
 async function flatten(p){const m=new Map();for(const [tipo,arr] of Object.entries(p.data)){const counts=new Map();for(const fila of arr){const key=JSON.stringify([tipo,String(fila['NO GUIA']??'').trim(),String(fila['NUMERO DE ORDEN']??'').trim()]);const n=counts.get(key)||0;counts.set(key,n+1);const id=await digest(key+'|'+n);m.set(id,{tipo,fila});}}return m;}
+// Source-side publication from confirmed consolidated rows. No raw-record scan or extra origin writes.
+const TG_DIST_CONFIG={apiKey:'AIzaSyDczABAPZMgxEothKSfeXMBPbQ9IkmVwQo',authDomain:'distribucion-b0ee1.firebaseapp.com',projectId:'distribucion-b0ee1',storageBucket:'distribucion-b0ee1.firebasestorage.app',messagingSenderId:'778400383934',appId:'1:778400383934:web:9192b990afcb338ba06fef'};
+const TG_DIST_APP='distribucion-emisor-consolidador-v1',TG_DIST_KEY='consolidador-dist-v1',TG_DIST_MAX=4000,TG_DIST_BATCH=350;
+let tgDistTask=null,tgDistRequest=null,tgDistDevice='',tgDistConfirmed=false,tgDistMemory={pending:false};
+function tgDistLocal(){try{return JSON.parse(localStorage.getItem(TG_DIST_KEY)||'null')||tgDistMemory}catch{return tgDistMemory}}
+function tgDistStore(value){tgDistMemory=value;try{localStorage.setItem(TG_DIST_KEY,JSON.stringify(value))}catch{}}
+function tgDistMark(){tgDistStore({...tgDistLocal(),pending:true})}
+function tgDistStatus(message,error=false,device=''){
+ document.getElementById('tgDistStatus').textContent=message;
+ const uid=document.getElementById('tgDistUid');uid.hidden=!device;uid.textContent=device?'UID para autorizar este equipo: '+device:'';
+ const button=document.getElementById('tgDistRetry');button.hidden=!error;button.style.display=error?'':'none';
+}
+function tgDistPeriod(now=new Date()){return new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Guayaquil',year:'numeric',month:'2-digit'}).format(now)}
+function tgDistMonths(period){const [y,m]=period.split('-').map(Number);return [period,new Date(Date.UTC(y,m-2,1)).toISOString().slice(0,7)]}
+function tgDistExpiry(period){const [y,m]=period.split('-').map(Number);return new Date(Date.UTC(y,m,1,5))}
+function tgDistDate(value){
+ const match=String(value??'').trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})$/);if(!match)return '';
+ const d=Number(match[1]),m=Number(match[2]),y=Number(match[3])+(match[3].length===2?2000:0),date=new Date(Date.UTC(y,m-1,d));
+ return date.getUTCFullYear()===y&&date.getUTCMonth()===m-1&&date.getUTCDate()===d?date.toISOString().slice(0,10):'';
+}
+function tgDistCode(value){
+ if(typeof value!=='string'&&typeof value!=='number'||typeof value==='number'&&!Number.isSafeInteger(value))return '';
+ const code=String(value).trim().replace(/^(\d+)\.0+$/,'$1');return /^\d{5,15}$/.test(code)?code:'';
+}
+function tgDistText(value){return String(value??'').trim().replace(/\s+/g,' ').slice(0,160)}
+function tgDistProjection(confirmedRows,period){
+ const allowed=new Set(tgDistMonths(period)),map=new Map();let included=0,invalid=0,older=0;
+ for(const [id,r] of confirmedRows){
+  const kind=r?.tipo==='TRANSPORTE'?'transport':r?.tipo==='GALAPAGOS'?'galapagos':'';if(!kind)continue;
+  const f=r.fila||{},date=tgDistDate(f['FECHA GUIA']);if(!date){invalid++;continue}
+  if(!allowed.has(date.slice(0,7))){older++;continue}
+  const code=tgDistCode(f['COD DISTR.']),name=tgDistText(f['NOMBRE DESTINATARIO']),city=tgDistText(f['CIUDAD']);
+  if(!code||(!name&&!city)){invalid++;continue}
+  included++;if(!map.has(code))map.set(code,{transport:null,galapagos:null});
+  const item=map.get(code),prior=item[kind],candidate={date,id:String(id),name,city};
+  if(!prior||date>prior.date||(date===prior.date&&candidate.id>prior.id))item[kind]=candidate;
+ }
+ const result=new Map([...map].map(([code,r])=>[code,{transport:r.transport?{name:r.transport.name,city:r.transport.city}:null,galapagos:r.galapagos?{name:r.galapagos.name,city:r.galapagos.city}:null}]));
+ if(invalid&&!included&&!older)throw Error('No hay registros compatibles de Transporte/Galápagos. Revisa códigos y fechas. Se conservó la publicación anterior.');
+ if(result.size>TG_DIST_MAX)throw Error('Límite preventivo de '+TG_DIST_MAX+' socios superado. Usa la revisión manual de Distribución.');
+ return {map:result,included,invalid,older};
+}
+async function tgDistHashes(map){return Object.fromEntries(await Promise.all([...map].map(async ([code,v])=>[code,await digest(canonical(v))])))}
+function tgDistPlan(previous,future){
+ const result=[];
+ // Remove expired members first so the manifest stays bounded during large replacements.
+ for(const code of Object.keys(previous))if(!Object.hasOwn(future,code))result.push([code,null]);
+ for(const [code,hash] of Object.entries(future))if(previous[code]!==hash)result.push([code,hash]);
+ return result;
+}
+async function tgDistConnect(){
+ const a=getApps().find(x=>x.name===TG_DIST_APP)||initializeApp(TG_DIST_CONFIG,TG_DIST_APP),au=getAuth(a);
+ await setPersistence(au,browserLocalPersistence);await au.authStateReady();if(!au.currentUser)await signInAnonymously(au);
+ if(!au.currentUser?.isAnonymous)throw Error('Identidad de publicación no válida.');
+ tgDistDevice=au.currentUser.uid;return getFirestore(a);
+}
+async function tgDistVerify(snap){
+ if(tgDistPeriod()!==snap.period)throw Error('Cambió el mes. Reintenta con el período actual.');
+ const r=await getDocFromServer(root);
+ if(!r.exists()||r.data()?.revision!==snap.revision)throw Error('El Consolidador cambió en otro equipo. Pulsa “Actualizar desde nube” para recuperar la revisión confirmada.');
+}
+async function tgDistPublish(snap,projection,hashes){
+ const target=await tgDistConnect(),cfg=doc(target,'portal_config','public'),state=doc(target,'portal_tg_push','current'),report=doc(target,'portal_push_state','tg');
+ const member=code=>doc(target,'portal_consolidador',code),gen=c=>Number(c?.tgGeneration||0);
+ let reads=0,writes=0,packets=0,originReads=0;
+ const verify=async()=>{await tgDistVerify(snap);originReads++};
+ const stateValid=(s,c)=>!!s&&Number.isSafeInteger(s.sourceRevision)&&s.configGeneration===gen(c)&&typeof s.complete==='boolean'&&s.hashes&&typeof s.hashes==='object'&&!Array.isArray(s.hashes);
+ const obsolete=(s,c)=>Number(s?.sourceRevision??-1)>snap.revision||Number(c?.tgRevision??-1)>snap.revision||String(s?.period||'')>snap.period||String(c?.tgPeriod||'')>snap.period;
+ for(let attempt=0;attempt<6;attempt++){
+  await verify();
+  const [c0,s0]=await Promise.all([getDocFromServer(cfg),getDocFromServer(state)]);reads+=2;
+  if(!c0.exists())throw Error('Falta la configuración pública de Distribución.');
+  const c=c0.data(),s=s0.data(),generation=gen(c),valid=stateValid(s,c);
+  if(obsolete(s,c))return {reads,writes,originReads,obsolete:true};
+  // A disabled channel is still indexed minimally; visibility is controlled exclusively by the portal settings.
+  if(valid&&s.sourceRevision===snap.revision&&s.period===snap.period&&s.complete&&c.tgMode==='consolidador-v1'&&c.tgReady===true&&c.tgPeriod===snap.period&&c.tgRevision===snap.revision)return {reads,writes,originReads};
+  let previous;
+  if(valid)previous={...s.hashes};
+  else{
+   const existing=await getDocsFromServer(query(collection(target,'portal_consolidador'),limit(TG_DIST_MAX+1)));reads+=Math.max(1,existing.size);
+   if(existing.size>TG_DIST_MAX)throw Error('Límite preventivo del índice público superado; usa la revisión manual.');
+   const rows=new Map(existing.docs.map(r=>[r.id,{transport:r.data().transport||null,galapagos:r.data().galapagos||null}]));
+   previous=await tgDistHashes(rows);
+  }
+  const plans=tgDistPlan(previous,hashes),items=plans.slice(0,TG_DIST_BATCH),complete=items.length===plans.length,next={...previous};
+  for(const [code,h] of items){if(h)next[code]=h;else delete next[code]}
+  let committed=false,stale=false;
+  await runTransaction(target,async tx=>{
+   committed=false;stale=false;
+   const [current,prior]=await Promise.all([tx.get(cfg),tx.get(state)]);reads+=2;
+   if(!current.exists()||tgDistPeriod()!==snap.period)throw Error('Publicación pausada; reintenta con el período actual.');
+   const cp=current.data(),sp=prior.data();
+   if(obsolete(sp,cp)){stale=true;return}
+   if(gen(cp)!==generation||Number(sp?.sourceRevision??-1)!==Number(s?.sourceRevision??-1)||String(sp?.period||'')!==String(s?.period||''))return;
+   for(const [code,h] of items){if(h)tx.set(member(code),{...projection.map.get(code),updatedAt:serverTimestamp()});else tx.delete(member(code))}
+   tx.set(state,{sourceRevision:snap.revision,period:snap.period,configGeneration:generation+1,complete,hashes:next,updatedAt:serverTimestamp()});
+   tx.update(cfg,{tgMode:'consolidador-v1',tgReady:complete,tgGeneration:generation+1,...(complete?{tgRevision:snap.revision,tgPeriod:snap.period,tgExpiresAt:tgDistExpiry(snap.period),tgSyncAt:serverTimestamp()}:{})});
+   if(complete)tx.set(report,{lastSuccess:serverTimestamp(),packets:packets+1,members:writes+items.length,complete:true});
+   committed=true;
+  });
+  if(stale)return {reads,writes,originReads,obsolete:true};
+  if(!committed)continue;
+  writes+=items.length;packets++;
+  if(complete)return {reads,writes,originReads};
+  attempt=-1;
+ }
+ throw Error('Otra sesión está publicando. Reintenta la revisión confirmada.');
+}
+async function tgDistRun(snap){
+ const projection=tgDistProjection(snap.rows,snap.period),hashes=await tgDistHashes(projection.map),fingerprint=await digest(canonical(hashes)),last=snap.last;
+ // A previously confirmed projection can skip all destination traffic when a save changed only unrelated fields/couriers.
+ // Opening another revision in a new session still verifies the destination.
+ if(!last.pending&&!snap.force&&last.period===snap.period&&last.fingerprint===fingerprint&&(last.revision===snap.revision||last.revision===snap.previousRevision)){
+  if(!tgDistRequest)tgDistStore({pending:false,revision:snap.revision,period:snap.period,fingerprint});
+  tgDistStatus('Distribución al día · sin cambios de socios.');return;
+ }
+ tgDistStatus('Publicando información confirmada…');
+ const result=await tgDistPublish(snap,projection,hashes);
+ if(!tgDistRequest)tgDistStore({pending:false,revision:snap.revision,period:snap.period,fingerprint});
+ tgDistStatus(result.obsolete?'Distribución ya recibió una revisión más reciente.':'Distribución actualizada · '+result.writes+' escrituras de socios · '+result.reads+' lecturas de publicación.'+(projection.invalid?' · '+projection.invalid+' registros omitidos por código/fecha/datos.':''));
+}
+function tgDistSchedule(previousRevision=null,force=false){
+ if(!tgDistConfirmed||!window.cloudReady)return;
+ const last=tgDistLocal();
+ tgDistRequest={rows:baseline,revision,previousRevision,period:tgDistPeriod(),last,force};
+ tgDistMark();
+ if(tgDistTask)return tgDistTask;
+ tgDistTask=(async()=>{
+  while(tgDistRequest){
+   const snap=tgDistRequest;tgDistRequest=null;tgDistDevice='';
+   try{await tgDistRun(snap)}
+   catch(e){
+    tgDistMark();
+    tgDistStatus(e?.code==='permission-denied'&&tgDistDevice?'La carga original está confirmada. Distribución pendiente: autoriza este equipo y pulsa reintentar.':'La carga original está confirmada. Distribución pendiente: '+(e?.message||'No se pudo confirmar.'),true,e?.code==='permission-denied'?tgDistDevice:'');
+   }
+  }
+ })().finally(()=>{tgDistTask=null;if(tgDistRequest)void tgDistSchedule(null,true)});
+ return tgDistTask;
+}
+document.getElementById('tgDistRetry').addEventListener('click',()=>{if(!window.cloudBusy)void tgDistSchedule(null,true)});
+window.addEventListener('online',()=>{if(tgDistLocal().pending&&!window.cloudBusy)void tgDistSchedule(null,true)});
+window.addEventListener('focus',()=>{const last=tgDistLocal();if(!window.cloudBusy&&last.period&&last.period!==tgDistPeriod())void tgDistSchedule(null,true)});
+
 window.cloudLoad=async()=>{await auth.authStateReady();if(!auth.currentUser)await signInAnonymously(auth);const a=await getDocFromServer(root);const q=await getDocsFromServer(rows);const b=await getDocFromServer(root);if((a.data()?.revision||0)!==(b.data()?.revision||0))throw Error('La base cambió durante la lectura. Recarga.');revision=b.data()?.revision||0;window.cloudRevision=revision;baseline=new Map(q.docs.map(d=>[d.id,d.data()]));const config=b.data()?.config||{couriersCreados:[],coloresCouriers:{}};meta=canonical(config);const p={data:{SCG:[],TRANSPORTE:[],GALAPAGOS:[]},...config,ultimaCargaUndo:null};for(const {tipo,fila} of baseline.values())(p.data[tipo]??=[]).push(fila);const local=await leerEstadoIndexedDB().catch(()=>null);
 if(local?.cloudPending){window.cloudPending=true;throw Error("Hay una copia local pendiente; exporta Excel antes de recuperar la nube.");}
 if(!b.exists()&&local?.data&&Object.values(local.data).some(arr=>Array.isArray(arr)&&arr.length)){window.cloudPending=true;throw Error("Existe una base previa en este navegador. Exporta Excel como respaldo antes de iniciar una base nueva.");}
-aplicarEstadoGuardado(p);await guardarEstadoIndexedDB({...p,cloudPending:false,cloudRevision:revision}).catch(console.warn);window.cloudReady=true;status('Firebase conectado · datos confirmados');return b.exists();};
-window.cloudSave=async p=>{try{status('Sincronizando cambios…');const next=await flatten(p);const config={couriersCreados:p.couriersCreados,coloresCouriers:p.coloresCouriers};const changes=[];for(const [id,v] of next)if(canonical(v)!==canonical(baseline.get(id)))changes.push([id,v]);for(const id of baseline.keys())if(!next.has(id))changes.push([id,null]);if(!changes.length&&meta===canonical(config)){status('Firebase · sin cambios');return;}if(changes.length>450)throw Error('La operación supera 450 cambios. Exporta respaldo y divide la carga.');await runTransaction(db,async tx=>{const snap=await tx.get(root);if((snap.data()?.revision||0)!==revision)throw Error('Otro usuario modificó la base. Exporta respaldo antes de recargar.');for(const [id,v] of changes){const ref=doc(rows,id);if(v)tx.set(ref,v);else tx.delete(ref);}tx.set(root,{revision:revision+1,config});});revision++;window.cloudRevision=revision;baseline=next;meta=canonical(config);status('Firebase · guardado confirmado ('+changes.length+' cambios)');}catch(e){window.cloudReady=false;status('NO SINCRONIZADO · '+e.message+' · Exporta respaldo antes de recargar.');throw e;}};
+aplicarEstadoGuardado(p);await guardarEstadoIndexedDB({...p,cloudPending:false,cloudRevision:revision}).catch(console.warn);window.cloudReady=true;status('Firebase conectado · datos confirmados');tgDistConfirmed=b.exists();if(tgDistConfirmed)void tgDistSchedule();return b.exists();};
+window.cloudSave=async p=>{try{status('Sincronizando cambios…');const next=await flatten(p);const config={couriersCreados:p.couriersCreados,coloresCouriers:p.coloresCouriers};const changes=[];for(const [id,v] of next)if(canonical(v)!==canonical(baseline.get(id)))changes.push([id,v]);for(const id of baseline.keys())if(!next.has(id))changes.push([id,null]);if(!changes.length&&meta===canonical(config)){status('Firebase · sin cambios');if(tgDistConfirmed)void tgDistSchedule(revision);return;}if(changes.length>450)throw Error('La operación supera 450 cambios. Exporta respaldo y divide la carga.');await runTransaction(db,async tx=>{const snap=await tx.get(root);if((snap.data()?.revision||0)!==revision)throw Error('Otro usuario modificó la base. Exporta respaldo antes de recargar.');for(const [id,v] of changes){const ref=doc(rows,id);if(v)tx.set(ref,v);else tx.delete(ref);}tx.set(root,{revision:revision+1,config});});const previousRevision=revision;revision++;window.cloudRevision=revision;baseline=next;meta=canonical(config);status('Firebase · guardado confirmado ('+changes.length+' cambios)');tgDistConfirmed=true;void tgDistSchedule(previousRevision);}catch(e){window.cloudReady=false;status('NO SINCRONIZADO · '+e.message+' · Exporta respaldo antes de recargar.');throw e;}};
 iniciarSistema();
 </script></body>
 </html>
