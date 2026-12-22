@@ -2,6 +2,235 @@
 <html lang="es">
 <head>
 <meta charset="UTF-8">
+<style id="of-version-style">/* Version notice: isolated from existing UI and application styles. */
+#of-version-notice{position:fixed;z-index:100000;right:16px;bottom:16px;width:min(390px,calc(100% - 32px));box-sizing:border-box;background:#fff;border:1px solid #cfe3db;border-radius:14px;padding:14px;box-shadow:0 8px 32px #153e3029;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;color:#173d33;display:flex;flex-direction:column;gap:10px;line-height:1.4;text-align:left}
+#of-version-notice .ofv-row{display:flex;align-items:center;gap:10px}
+#of-version-notice .ofv-icon{display:grid;place-items:center;flex:none;width:36px;height:36px;background:#e2f3eb;color:#176b5d;border-radius:10px;font-size:24px;font-weight:650}
+#of-version-notice .ofv-copy{display:grid;gap:4px;min-width:0}
+#of-version-notice .ofv-copy strong{display:block;font-size:15px;font-weight:750;color:#183b31;letter-spacing:normal}
+#of-version-notice #of-version-status{font-size:12px;color:#526b62;overflow-wrap:anywhere}
+#of-version-notice #of-version-apply{display:block;width:100%;border:1px solid #176b5d;color:white;background:#176b5d;border-radius:9px;padding:10px 14px;font-size:13px;font-weight:700;line-height:1.3;min-height:44px;cursor:pointer}
+#of-version-notice #of-version-apply:hover{background:#0d5448}
+#of-version-notice #of-version-apply:focus-visible{outline:3px solid #8fceba;outline-offset:2px}
+@media(max-width:560px){#of-version-notice{right:10px;bottom:calc(10px + env(safe-area-inset-bottom,0px));width:calc(100% - 20px);padding:12px}}
+
+#of-version-notice[hidden]{display:none!important}
+#of-version-notice .ofv-actions{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px}
+#of-version-notice #of-version-later{min-height:44px;padding:10px 12px;border:1px solid #d3e2da;border-radius:9px;background:#fff;color:#41645a;font-size:13px;font-weight:650;cursor:pointer}
+#of-version-notice #of-version-later:hover{background:#f0f7f3}
+</style>
+<script id="of-version-control">
+// Independent static version check. Does not access Firebase.
+(function(){
+ 'use strict';
+ const local={"app":"consolidador","release":202612220001,"version":"1.2"};
+ const PERIOD=300000, MIN_FOCUS=15000, TIMEOUT=8000;
+ const guards=[], operations=new Set();
+ let timer=null,flight=null,lastCheck=0,remote=null,banner=null,status=null,action=null,checkingUI=false,autoTried=false,majorHook=null,majorHandled=false,started=false,snoozeUntil=0;
+ const control={
+  guard(fn){if(typeof fn==='function')guards.push(fn)},
+  watch(p){if(p&&typeof p.then==='function'){const token={};operations.add(token);p.then(()=>operations.delete(token),()=>operations.delete(token))}return p},
+  wrap(fn){return function(...args){return control.watch(fn.apply(this,args))}},
+  major(fn){majorHook=typeof fn==='function'?fn:null},
+  check(){return check(false)}
+ };
+ globalThis.__oriflameReleaseControl=control;
+ const online=()=>navigator.onLine!==false;
+ const visible=()=>document.visibilityState!=='hidden';
+ function isVisible(el){
+  if(!el||el.hidden)return false;
+  const cs=getComputedStyle(el);return cs.display!=='none'&&cs.visibility!=='hidden'&&el.getClientRects().length>0;
+ }
+ function blockReason(){
+  if(operations.size)return 'Hay una operación en curso. Espera que termine.';
+  for(const guard of guards){try{const r=guard();if(r)return typeof r==='string'?r:'Hay una operación en curso. Espera que termine.'}catch{return 'La plataforma aún está preparando sus datos.'}}
+  if(local.app!=='distribucion'){
+   const modals=document.querySelectorAll('dialog[open],[role="dialog"],.modal-bg,.modal-backdrop,.chart-modal-backdrop,.comment-editor-backdrop,.modal.show,#modal');
+   if(Array.from(modals).some(isVisible))return 'Cierra o guarda la operación abierta antes de actualizar.';
+  }
+  const buttons=document.querySelectorAll('button:disabled,input[type="submit"]:disabled,[aria-busy="true"]');
+  if(Array.from(buttons).some(el=>isVisible(el)&&((el.getAttribute('aria-busy')==='true')||/\b(guardando|procesando|confirmando|publicando|sincronizando|cargando|actualizando|aplicando|comprobando|validando|enviando|registrando|liberando|eliminando|verificando)\b/i.test(el.textContent||el.value||''))))return 'Hay una operación en curso. Espera que termine.';
+  return '';
+ }
+ const portalAdmin=()=>local.app==='distribucion'&&isVisible(document.getElementById('adminView'));
+ function pristinePublic(){
+  if(local.app!=='distribucion'||portalAdmin())return false;
+  const code=document.getElementById('code'), result=document.getElementById('results'),empty=document.getElementById('emptyCopy'),notice=document.getElementById('notice');
+  if(!code||!result||code.value.trim()||isVisible(result)||isVisible(empty)||isVisible(notice))return false;
+  const active=document.activeElement;
+  if(active&&active.matches('input,textarea,select,[contenteditable="true"]'))return false;
+  return true;
+ }
+ function targetKey(r){return 'oriflame-release-attempt:'+local.app+':'+r.release}
+ function attempted(r){try{return sessionStorage.getItem(targetKey(r))==='1'}catch{return true}}
+ function remember(r){try{sessionStorage.setItem(targetKey(r),'1');return true}catch{return false}}
+ function navigate(r){
+  const url=new URL(location.href);url.searchParams.set('_ofv',String(r.release));
+  remember(r);location.replace(url.href);
+ }
+ function renderBanner(){
+  if(!remote||!document.body)return;
+  if(Date.now()<snoozeUntil){if(banner)banner.hidden=true;return;}
+  if(!banner){
+   banner=document.createElement('aside');banner.id='of-version-notice';banner.setAttribute('aria-label','Actualización de la plataforma');
+   banner.innerHTML='<div class="ofv-row"><span class="ofv-icon" aria-hidden="true">↻</span><div class="ofv-copy"><strong>Nueva versión disponible</strong><span id="of-version-status" aria-live="polite"></span></div></div><div class="ofv-actions"><button type="button" id="of-version-later">Más tarde</button><button type="button" id="of-version-apply">Actualizar ahora</button></div>';
+   document.body.appendChild(banner);status=banner.querySelector('#of-version-status');action=banner.querySelector('#of-version-apply');
+   action.addEventListener('click',()=>apply(false));
+   banner.querySelector('#of-version-later').addEventListener('click',()=>{snoozeUntil=Date.now()+PERIOD;banner.hidden=true});
+  }
+  banner.hidden=false;
+  const reason=blockReason();
+  status.textContent=reason||('Versión '+remote.version+' disponible. '+(local.app==='distribucion'&&!portalAdmin()?'Consulta o actualiza cuando estés listo.':'Termina y guarda tus cambios antes de actualizar.'));
+  // The button stays clickable: a fresh guard check is performed immediately before any navigation.
+  if(!reason&&!majorHandled&&majorHook){
+   try{majorHandled=majorHook(remote)===true}catch{}
+  }
+ }
+ function apply(automatic){
+  if(!remote||!online()||!visible())return false;
+  const reason=blockReason();
+  if(reason){if(status)status.textContent=reason;return false}
+  if(automatic){
+   // Only an untouched public search can be replaced automatically. Persist attempt per target
+   // so a manifest deployed before the HTML or an old CDN response cannot cause a reload loop.
+   if(Date.now()<snoozeUntil||autoTried||!pristinePublic()||attempted(remote))return false;
+   autoTried=true;if(!remember(remote))return false;
+  }else if(local.app!=='distribucion'||portalAdmin()){
+   if(!window.confirm('¿Terminaste de guardar tus cambios? La página se actualizará a la versión '+remote.version+'.'))return false;
+   if(blockReason()){renderBanner();return false}
+  }else if(!pristinePublic()){
+   if(!window.confirm('Se actualizará la página y tendrás que volver a consultar tu código. ¿Continuar?'))return false;
+   if(blockReason()){renderBanner();return false}
+  }
+  navigate(remote);return true;
+ }
+ function schedule(){
+  if(timer!==null){clearTimeout(timer);timer=null}
+  if(started&&visible()&&online()&&/^https?:$/.test(location.protocol))timer=setTimeout(()=>{void check(false)},PERIOD);
+ }
+ async function check(focus){
+  if(!started||!visible()||!online()||!/^https?:$/.test(location.protocol)){schedule();return}
+  if(flight)return flight;
+  if(focus&&lastCheck&&Date.now()-lastCheck<MIN_FOCUS){renderBanner();if(remote)apply(true);schedule();return}
+  lastCheck=Date.now();
+  const abort=new AbortController(),deadline=setTimeout(()=>abort.abort(),TIMEOUT);
+  flight=(async()=>{
+   try{
+    const url=new URL('version.json',location.href);url.searchParams.set('_',String(Math.floor(Date.now()/60000)));
+    const response=await fetch(url.href,{method:'GET',cache:'no-store',credentials:'same-origin',redirect:'error',signal:abort.signal});
+    if(!response.ok)return;
+    const v=await response.json();
+    if(!v||v.app!==local.app||!Number.isSafeInteger(v.release)||v.release<=local.release||typeof v.version!=='string'||!v.version.trim()||v.version.length>60)return;
+    if(!remote||v.release>remote.release){remote={app:v.app,release:v.release,version:v.version.trim(),operationalBuild:typeof v.operationalBuild==='string'?v.operationalBuild.slice(0,60):''};autoTried=false;majorHandled=false;snoozeUntil=0}
+    renderBanner();apply(true);
+   }catch(e){/* Missing file, offline, malformed JSON: keep the operational app running. */}
+  })();
+  try{await flight}finally{clearTimeout(deadline);flight=null;schedule()}
+ }
+ function start(){
+  if(started)return;started=true;
+  // Clean the cache-busting query once the requested build really loaded, not while still stale.
+  try{const u=new URL(location.href);if(u.searchParams.get('_ofv')===String(local.release)){u.searchParams.delete('_ofv');history.replaceState(history.state,'',u.href)}}catch{}
+  void check(false);
+ }
+ document.addEventListener('visibilitychange',()=>{if(visible())void check(true);else if(timer!==null){clearTimeout(timer);timer=null}});
+ window.addEventListener('focus',()=>void check(true));
+ window.addEventListener('online',()=>void check(true));
+ window.addEventListener('offline',()=>{if(timer!==null){clearTimeout(timer);timer=null}});
+ // If the published notice arrived while a user was consulting, wait until the public form is clear.
+ document.addEventListener('click',()=>{if(!remote||checkingUI)return;checkingUI=true;setTimeout(()=>{checkingUI=false;renderBanner();apply(true)},350)},true);
+ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start,{once:true});else start();
+})();
+
+</script>
+<script id="of-device-link">
+// An enrollment request never grants publishing permissions. Only the administrator may approve.
+// Poll only the browser's own permission document, only while a request is pending and visible.
+(function(){
+ const permitted=['servientrega','laar','urbano','scg','tg'];
+ const own=(r,c)=>Array.isArray(r?.couriers)&&r.couriers.includes(c);
+ const visible=()=>document.visibilityState!=='hidden'&&navigator.onLine!==false;
+ const getLocal=k=>{try{return localStorage.getItem(k)==='1'}catch{return false}};
+ const setLocal=(k,v)=>{try{if(v)localStorage.setItem(k,'1');else localStorage.removeItem(k)}catch{}};
+ function create(c,opts){
+  if(!permitted.includes(c))throw Error('Canal inválido');
+  const key='of-link-pending-v1:'+c;let memory=false,phase='idle',session=null,task=null,timer=null,attempts=0,failures=0,epoch=0,lastCheck=0;
+  const pending=()=>memory||getLocal(key);
+  const mark=v=>{memory=v;setLocal(key,v)};
+  const stop=()=>{if(timer!==null){clearTimeout(timer);timer=null}};
+  const active=()=>!opts.valid||opts.valid();
+  const later=(delay,fn)=>{stop();if(visible()&&active())timer=setTimeout(()=>{timer=null;void fn()},delay)};
+  function success(){epoch++;stop();phase='idle';session=null;attempts=0;failures=0;mark(false)}
+  async function recover(){
+   if(phase!=='approved'||!pending()||!active()||!visible())return;
+   let ready=false;try{ready=opts.ready()}catch{}
+   if(!ready){later(15000,recover);return}
+   const runEpoch=epoch;phase='recovering';let done=false;
+   try{done=await opts.retry()}catch(e){console.warn('Distribución: recuperación pendiente',e)}
+   if(epoch!==runEpoch)return;
+   if(done){success();return}
+   // Retry lock/network failures only a few times per session, respecting original batch limits.
+   phase='approved';if(++failures<=3)later(120000,recover);
+   else opts.notice('Equipo autorizado. Publicación pendiente; se retomará con la siguiente carga.',session?.uid||'');
+  }
+  function approved(){phase='approved';mark(true);attempts=0;failures=0;opts.notice('Equipo autorizado. Recuperando publicación pendiente…',session?.uid||'');later(1200,recover)}
+  function schedule(){later(attempts<5?120000:300000,poll)}
+  async function poll(){
+   if(phase!=='waiting'||!pending()||!active()||!visible()||task)return;
+   const runEpoch=epoch;lastCheck=Date.now();attempts++;
+   task=(async()=>{try{
+    const ok=own(await session.permission(),c);
+    if(epoch!==runEpoch)return;
+    if(ok)approved();else schedule();
+   }catch(e){if(epoch===runEpoch){console.warn('Comprobación de vinculación',e);schedule()}}})();
+   try{await task}finally{task=null}
+  }
+  async function request(resuming=false){
+   if(!active())return;
+   if(task)return task;
+   if(phase==='waiting'){opts.notice('Solicitud enviada a Administración de Distribución. Se publicará automáticamente al autorizar el equipo.',session?.uid||'');if(Date.now()-lastCheck>=120000)void poll();else if(timer===null)schedule();return}
+   if(phase==='recovering')return;
+   const runEpoch=epoch;
+   task=(async()=>{try{
+    const next=await opts.connect();if(epoch!==runEpoch||!active())return;
+    session=next;const p=await next.permission();if(epoch!==runEpoch||!active())return;
+    lastCheck=Date.now();
+    if(own(p,c)){if(resuming||pending())approved();else opts.notice('El equipo ya tiene autorización para este canal. Revisa el detalle de la publicación pendiente; no se necesita vincular nuevamente.',next.uid);return}
+    // Read once before creating. Rules forbid client overwrite of an existing request.
+    const existing=await next.request(c);
+    if(epoch!==runEpoch||!active())return;
+    if(!existing){try{await next.create(c)}catch(e){if(!await next.request(c))throw e}}
+    if(epoch!==runEpoch||!active())return;
+    mark(true);phase='waiting';attempts=0;
+    opts.notice('Solicitud enviada a Administración de Distribución. Se publicará automáticamente al autorizar el equipo.',next.uid);
+    schedule();
+   }catch(e){if(epoch===runEpoch){console.warn('No se pudo solicitar vinculación',e);opts.notice('Publicación pendiente. No se pudo registrar la solicitud; se intentará en la próxima carga.',session?.uid||'')}}})();
+   try{await task}finally{task=null}
+  }
+  function wake(){
+   if(!visible()||!active())return;
+   if(phase==='waiting'){if(Date.now()-lastCheck>=120000)void poll();else if(timer===null)schedule()}
+   else if(phase==='approved'&&timer===null&&failures<=3)later(1200,recover);
+   else if(phase==='idle'&&pending())void request(true);
+  }
+  document.addEventListener('visibilitychange',()=>{if(visible())wake();else stop()});
+  window.addEventListener('online',wake);window.addEventListener('focus',wake);
+  return {request,success,resume:()=>request(true),pending,waiting:()=>phase==='waiting',wake};
+ }
+ function compat(dest,uid,stamp){
+  const r=c=>dest.collection('portal_link_requests').doc(uid+'_'+c);
+  return {uid,permission:async()=>{const s=await dest.collection('portal_publishers').doc(uid).get({source:'server'});return s.data()},request:async c=>(await r(c).get({source:'server'})).exists,create:c=>r(c).set({uid,courier:c,requestedAt:stamp()})};
+ }
+ function modular(dest,uid,sdk){
+  const r=c=>sdk.doc(dest,'portal_link_requests',uid+'_'+c);
+  return {uid,permission:async()=>{const s=await sdk.getDocFromServer(sdk.doc(dest,'portal_publishers',uid));return s.data()},request:async c=>(await sdk.getDocFromServer(r(c))).exists(),create:c=>sdk.setDoc(r(c),{uid,courier:c,requestedAt:sdk.serverTimestamp()})};
+ }
+ globalThis.OfDeviceLink={create,compat,modular,getLocal,setLocal};
+})();
+
+</script>
+
+
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Consolidador de Couriers</title>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
@@ -1997,11 +2226,15 @@ async function iniciarSistema(){
 }
 
 
+
+if(globalThis.__oriflameReleaseControl){
+globalThis.__oriflameReleaseControl.guard(()=>(procesando||!!window.cloudBusy||!!window.cloudPending));
+}
 </script>
 <script type="module">
 import {initializeApp,getApps} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
 import {getAuth,signInAnonymously,setPersistence,browserLocalPersistence} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
-import {getFirestore,collection,doc,getDocsFromServer,getDocFromServer,runTransaction,query,limit,serverTimestamp} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
+import {getFirestore,collection,doc,getDocsFromServer,getDocFromServer,runTransaction,query,limit,serverTimestamp,setDoc} from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 const app=initializeApp({apiKey:"AIzaSyAOwG7-JYAD4l35GTWXEfDez4B0M0O3GJ8",authDomain:"provisiong-courier.firebaseapp.com",projectId:"provisiong-courier",storageBucket:"provisiong-courier.firebasestorage.app",messagingSenderId:"63887507227",appId:"1:63887507227:web:466d8c431422fcc90bddbe"});
 const auth=getAuth(app), db=getFirestore(app), root=doc(db,'consolidador','estado'), rows=collection(root,'registros');
 let baseline=new Map(), revision=0, meta='';
@@ -2013,13 +2246,20 @@ async function flatten(p){const m=new Map();for(const [tipo,arr] of Object.entri
 const TG_DIST_CONFIG={apiKey:'AIzaSyDczABAPZMgxEothKSfeXMBPbQ9IkmVwQo',authDomain:'distribucion-b0ee1.firebaseapp.com',projectId:'distribucion-b0ee1',storageBucket:'distribucion-b0ee1.firebasestorage.app',messagingSenderId:'778400383934',appId:'1:778400383934:web:9192b990afcb338ba06fef'};
 const TG_DIST_APP='distribucion-emisor-consolidador-v1',TG_DIST_KEY='consolidador-dist-v1',TG_DIST_MAX=4000,TG_DIST_BATCH=350;
 let tgDistTask=null,tgDistRequest=null,tgDistDevice='',tgDistConfirmed=false,tgDistMemory={pending:false};
+const tgLink=OfDeviceLink.create('tg',{
+ connect:async()=>{const d=await tgDistConnect();return OfDeviceLink.modular(d,tgDistDevice,{doc,getDocFromServer,setDoc,serverTimestamp})},
+ valid:()=>tgDistConfirmed&&window.cloudReady,
+ ready:()=>!window.cloudBusy&&!window.cloudPending&&!tgDistTask&&!tgDistRequest&&!procesando,
+ retry:async()=>{await tgDistSchedule(null,false);return !tgDistLocal().pending},
+ notice:(message,uid)=>tgDistStatus(message,true,uid)
+});
 function tgDistLocal(){try{return JSON.parse(localStorage.getItem(TG_DIST_KEY)||'null')||tgDistMemory}catch{return tgDistMemory}}
 function tgDistStore(value){tgDistMemory=value;try{localStorage.setItem(TG_DIST_KEY,JSON.stringify(value))}catch{}}
 function tgDistMark(){tgDistStore({...tgDistLocal(),pending:true})}
 function tgDistStatus(message,error=false,device=''){
  document.getElementById('tgDistStatus').textContent=message;
  const uid=document.getElementById('tgDistUid');uid.hidden=!device;uid.textContent=device?'UID para autorizar este equipo: '+device:'';
- const button=document.getElementById('tgDistRetry');button.hidden=!error;button.style.display=error?'':'none';
+ const button=document.getElementById('tgDistRetry');const show=error&&!tgLink.waiting();button.hidden=!show;button.style.display=show?'':'none';
 }
 function tgDistPeriod(now=new Date()){return new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Guayaquil',year:'numeric',month:'2-digit'}).format(now)}
 function tgDistMonths(period){const [y,m]=period.split('-').map(Number);return [period,new Date(Date.UTC(y,m-2,1)).toISOString().slice(0,7)]}
@@ -2123,12 +2363,12 @@ async function tgDistRun(snap){
  // Opening another revision in a new session still verifies the destination.
  if(!last.pending&&!snap.force&&last.period===snap.period&&last.fingerprint===fingerprint&&(last.revision===snap.revision||last.revision===snap.previousRevision)){
   if(!tgDistRequest)tgDistStore({pending:false,revision:snap.revision,period:snap.period,fingerprint});
-  tgDistStatus('Distribución al día · sin cambios de socios.');return;
+  tgLink.success();tgDistStatus('Distribución al día · sin cambios de socios.');return;
  }
  tgDistStatus('Publicando información confirmada…');
  const result=await tgDistPublish(snap,projection,hashes);
  if(!tgDistRequest)tgDistStore({pending:false,revision:snap.revision,period:snap.period,fingerprint});
- tgDistStatus(result.obsolete?'Distribución ya recibió una revisión más reciente.':'Distribución actualizada · '+result.writes+' escrituras de socios · '+result.reads+' lecturas de publicación.'+(projection.invalid?' · '+projection.invalid+' registros omitidos por código/fecha/datos.':''));
+ tgLink.success();tgDistStatus(result.obsolete?'Distribución ya recibió una revisión más reciente.':'Distribución actualizada · '+result.writes+' escrituras de socios · '+result.reads+' lecturas de publicación.'+(projection.invalid?' · '+projection.invalid+' registros omitidos por código/fecha/datos.':''));
 }
 function tgDistSchedule(previousRevision=null,force=false){
  if(!tgDistConfirmed||!window.cloudReady)return;
@@ -2142,7 +2382,8 @@ function tgDistSchedule(previousRevision=null,force=false){
    try{await tgDistRun(snap)}
    catch(e){
     tgDistMark();
-    tgDistStatus(e?.code==='permission-denied'&&tgDistDevice?'La carga original está confirmada. Distribución pendiente: autoriza este equipo y pulsa reintentar.':'La carga original está confirmada. Distribución pendiente: '+(e?.message||'No se pudo confirmar.'),true,e?.code==='permission-denied'?tgDistDevice:'');
+    tgDistStatus(e?.code==='permission-denied'&&tgDistDevice?'La carga original está confirmada. Distribución pendiente: solicitando vinculación a Administración.':'La carga original está confirmada. Distribución pendiente: '+(e?.message||'No se pudo confirmar.'),true,e?.code==='permission-denied'?tgDistDevice:'');
+    if(e?.code==='permission-denied'&&tgDistDevice)void tgLink.request();
    }
   }
  })().finally(()=>{tgDistTask=null;if(tgDistRequest)void tgDistSchedule(null,true)});
@@ -2158,5 +2399,9 @@ if(!b.exists()&&local?.data&&Object.values(local.data).some(arr=>Array.isArray(a
 aplicarEstadoGuardado(p);await guardarEstadoIndexedDB({...p,cloudPending:false,cloudRevision:revision}).catch(console.warn);window.cloudReady=true;status('Firebase conectado · datos confirmados');tgDistConfirmed=b.exists();if(tgDistConfirmed)void tgDistSchedule();return b.exists();};
 window.cloudSave=async p=>{try{status('Sincronizando cambios…');const next=await flatten(p);const config={couriersCreados:p.couriersCreados,coloresCouriers:p.coloresCouriers};const changes=[];for(const [id,v] of next)if(canonical(v)!==canonical(baseline.get(id)))changes.push([id,v]);for(const id of baseline.keys())if(!next.has(id))changes.push([id,null]);if(!changes.length&&meta===canonical(config)){status('Firebase · sin cambios');if(tgDistConfirmed)void tgDistSchedule(revision);return;}if(changes.length>450)throw Error('La operación supera 450 cambios. Exporta respaldo y divide la carga.');await runTransaction(db,async tx=>{const snap=await tx.get(root);if((snap.data()?.revision||0)!==revision)throw Error('Otro usuario modificó la base. Exporta respaldo antes de recargar.');for(const [id,v] of changes){const ref=doc(rows,id);if(v)tx.set(ref,v);else tx.delete(ref);}tx.set(root,{revision:revision+1,config});});const previousRevision=revision;revision++;window.cloudRevision=revision;baseline=next;meta=canonical(config);status('Firebase · guardado confirmado ('+changes.length+' cambios)');tgDistConfirmed=true;void tgDistSchedule(previousRevision);}catch(e){window.cloudReady=false;status('NO SINCRONIZADO · '+e.message+' · Exporta respaldo antes de recargar.');throw e;}};
 iniciarSistema();
+
+if(globalThis.__oriflameReleaseControl){
+globalThis.__oriflameReleaseControl.guard(()=>(!!tgDistTask||!!tgDistRequest));
+}
 </script></body>
 </html>
