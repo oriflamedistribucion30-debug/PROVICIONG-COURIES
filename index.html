@@ -23,7 +23,7 @@
 // Independent static version check. Does not access Firebase.
 (function(){
  'use strict';
- const local={"app":"consolidador","release":202612220001,"version":"1.2"};
+ const local={"app":"consolidador","release":202612300001,"version":"1.3"};
  const PERIOD=300000, MIN_FOCUS=15000, TIMEOUT=8000;
  const guards=[], operations=new Set();
  let timer=null,flight=null,lastCheck=0,remote=null,banner=null,status=null,action=null,checkingUI=false,autoTried=false,majorHook=null,majorHandled=false,started=false,snoozeUntil=0;
@@ -921,14 +921,18 @@
         <label for="fechaManual">Fecha del archivo (opcional)</label>
         <input type="date" id="fechaManual" title="Si la base viene sin fecha o con una fecha incorrecta, esta fecha se aplicará a FECHA GUIA en todos los registros del archivo.">
       </div>
-      <input type="file" id="fileInput" multiple accept=".xlsx,.xls">
+      <input type="file" id="fileInput" disabled multiple accept=".xlsx,.xls">
       <button class="btn-export" onclick="exportar()">Exportar Excel</button>
       <button class="btn-undo" id="btnUndo" onclick="deshacerUltimaCarga()" disabled>Deshacer última carga</button>
       <button class="btn-clear" onclick="limpiar()">Limpiar Todo</button>
     </div>
     <div class="date-warning" id="dateWarning"></div>
     <div class="status" id="status">Cargando información guardada...</div>
+    <div class="note" id="pendientes" role="status"></div>
+    <button id="cancelarCola" hidden onclick="colaArchivos.length=0;mostrarCola()">Quitar archivos en cola</button>
     <div class="note" id="cloudStatus">Firebase: conectando automáticamente…</div><button class="btn-tab" onclick="actualizarDesdeNube()">Actualizar desde nube</button>
+    <button class="btn-tab" onclick="abrirDias()">Eliminar por día · Ctrl+O</button>
+    <button id="retrySave" hidden onclick="reintentar()">Reintentar sincronización</button>
     <div class="note" style="margin-top:10px;padding:10px 12px;border:1px solid #cce4da;border-radius:9px;background:#edf7f1;color:#165d49">
       <strong>Publicación automática · Distribución</strong>
       <div id="tgDistStatus" role="status" aria-live="polite">Se activa al confirmar la información de Transporte y Galápagos.</div>
@@ -942,6 +946,26 @@
   <div id="tablas"></div>
 </div>
 
+<style>
+#diaPanel{width:min(410px,88vw);box-sizing:border-box;border:0;border-radius:18px;padding:25px;color:#163f38;box-shadow:0 18px 70px #062d3944}
+#diaPanel::backdrop{background:#102d3b80}
+#diaPanel h2{margin:0 0 10px;font-size:21px}
+#diaPanel p,#diaPanel label{font-size:14px;line-height:1.5}
+#diaPanel select{display:block;width:100%;padding:11px;border:1px solid #b8d5ce;border-radius:9px;margin:5px 0 15px;background:white;color:#183732}
+#diaInfo{padding:12px;background:#ebf7f3;border-radius:9px}
+#diaPanel footer{display:flex;justify-content:flex-end;gap:10px}
+#diaPanel button{border:0;padding:12px;border-radius:9px;cursor:pointer;background:#edf1f2;color:#244}
+#diaPanel #diaBorrar{background:#ab303a;color:white}
+#diaPanel button:disabled{opacity:.45;cursor:default}
+</style>
+<dialog id="diaPanel" aria-labelledby="diaTitulo">
+<h2 id="diaTitulo">Eliminar base por día</h2>
+<p>Se incluyen todas las cargas de la misma fecha de guía. Los demás días y couriers se conservan.</p>
+<label>Base o courier<select id="diaTipo"></select></label>
+<label>Fecha de guía<select id="diaFecha"></select></label>
+<p id="diaInfo" aria-live="polite"></p>
+<footer><button onclick="this.closest('dialog').close()">Cancelar</button><button id="diaBorrar" disabled>Eliminar registros</button></footer>
+</dialog>
 <script>
 const STORAGE_KEY = "consolidador_couriers_oriflame_v2";
 
@@ -1097,24 +1121,101 @@ function leerEstadoIndexedDB(){
   }));
 }
 
+const porId=id=>document.getElementById(id);
+const colaArchivos=[];
+function mostrarCola(){
+  porId('pendientes').textContent=colaArchivos.length?'En cola · '+colaArchivos.map(x=>x.tipo+' ('+x.files.length+')').join(', ')+' · Mantén abierta esta página.':'';
+  porId('cancelarCola').hidden=!colaArchivos.length;
+}
+function siguiente(){
+  mostrarCola();
+  if(!window.cloudReady||window.cloudBusy||procesando||!colaArchivos.length)return;
+  const tarea=colaArchivos.shift();
+  mostrarCola();
+  procesar(tarea);
+}
+function puedeEditar(){
+  if(window.cloudReady&&!window.cloudBusy&&!procesando)return true;
+  porId('status').textContent=window.cloudBusy||procesando?'Operación en curso. Al terminar podrás editar.':'Edición pausada. '+porId('cloudStatus').textContent;
+  return false;
+}
+const panelDia=porId('diaPanel'), tipoDia=porId('diaTipo'), fechaDia=porId('diaFecha');
+const coincideDia=(r,f)=>!!f&&formatearFecha(r['FECHA GUIA'])===f;
+function resumenDia(){
+  const n=(data[tipoDia.value]||[]).filter(r=>coincideDia(r,fechaDia.value)).length;
+  porId('diaBorrar').disabled=!n;
+  porId('diaInfo').textContent=n?n+' registros para eliminar. Se solicitará la descarga de un respaldo en Excel antes de borrar.':'Selecciona una fecha con registros.';
+  return n;
+}
+function diasDisponibles(){
+  const dias=[...new Set((data[tipoDia.value]||[]).map(r=>formatearFecha(r['FECHA GUIA'])).filter(Boolean))].sort((a,b)=>fechaComparable(b)-fechaComparable(a));
+  fechaDia.replaceChildren(new Option(dias.length?'Selecciona el día':'Sin fechas disponibles',''),...dias.map(f=>new Option(f,f)));
+  resumenDia();
+}
+function abrirDias(){
+  if(panelDia.open||!puedeEditar())return;
+  tipoDia.replaceChildren(...todosLosTipos().map(t=>new Option(t,t)));
+  tipoDia.value=todosLosTipos().includes(tabActual)?tabActual:(couriersCreados.includes('SERVIENTREGA')?'SERVIENTREGA':'SCG');
+  diasDisponibles();panelDia.showModal();
+}
+document.addEventListener('keydown',e=>{
+  if((e.ctrlKey||e.metaKey)&&!e.altKey&&e.key.toLowerCase()==='o'){
+    e.preventDefault();if(!e.repeat)abrirDias();
+  }
+});
+tipoDia.onchange=diasDisponibles;fechaDia.onchange=resumenDia;
+porId('diaBorrar').onclick=async()=>{
+  const tipo=tipoDia.value,fecha=fechaDia.value,n=resumenDia();
+  if(!n||!puedeEditar()||!confirm('¿Eliminar '+n+' registros de '+tipo+' del '+fecha+' en Firebase? Se borrarán todas las cargas de ese día.'))return;
+  try{
+    const wb=XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb,crearHojaExportacion(data[tipo].filter(r=>coincideDia(r,fecha))),'Respaldo');
+    XLSX.writeFile(wb,'Respaldo_'+tipo+'_'+fecha.replaceAll('/','-')+'.xlsx',{cellDates:true});
+  }catch(e){porId('diaInfo').textContent='No se pudo generar el respaldo. Se canceló el borrado.';return}
+  panelDia.close();
+  data[tipo]=data[tipo].filter(r=>!coincideDia(r,fecha));
+  ultimaCargaUndo=null;
+  porId('status').textContent='Eliminando '+n+' registros de '+tipo+'…';
+  if(await guardarLocal({tipo,fecha,n})){
+    render();ver(tipo);
+    porId('status').textContent='Eliminación confirmada · '+tipo+' · '+fecha+' · '+n+' registros.';
+    porId('dateWarning').textContent='';
+  }else render();
+};
+let pendienteActual=null;
+async function reintentar(){
+  if(window.cloudBusy||procesando)return;
+  if(!pendienteActual){location.reload();return}
+  const p=pendienteActual;
+  if(p.cloudRevision!==window.cloudRevision||!window.baseLeida){
+    porId('status').textContent='La revisión cambió o es una copia antigua. Exporta Excel y usa Actualizar desde nube antes de volver a cargar el archivo original.';
+    return;
+  }
+  if(p.version===3&&!confirm('Se verificó que la carga anterior solo añade registros. ¿Guardar los registros pendientes en Firebase?'))return;
+  if(await guardarLocal(p.borrado,p.soloAgregar||p.version===3)){
+    render();porId('status').textContent='Cambios confirmados en Firebase.';
+  }
+}
+
 async function actualizarDesdeNube(){
   if (window.cloudBusy || procesando) return;
+  if(colaArchivos.length&&!confirm('Se perderán los archivos en cola. ¿Continuar?'))return;
   if (window.cloudPending) {
     if(!confirm("La copia local se reemplazará por la información de Firebase. Exporta Excel primero. ¿Confirmas descartar los cambios locales?")) return;
     try { await guardarEstadoIndexedDB({data:{SCG:[],TRANSPORTE:[],GALAPAGOS:[]},cloudPending:false}); window.cloudPending=false; }
     catch(e){alert("No se pudo actualizar la copia local.");return;}
   }
-  location.reload();
+  colaArchivos.length=0;location.reload();
 }
 window.addEventListener("beforeunload", e => {
-  if (window.cloudBusy || window.cloudPending || procesando) { e.preventDefault(); e.returnValue = ""; }
+  if (window.cloudBusy || window.cloudPending || procesando || colaArchivos.length) { e.preventDefault(); e.returnValue = ""; }
 });
-function guardarLocal(){
+function guardarLocal(borrado=null,soloAgregar=false){
   window.cloudBusy=true;
   window.cloudPending=true;
   const payload = JSON.parse(JSON.stringify({
     timestamp: new Date().toISOString(),
-    version: 3,
+    version: 4, soloAgregar, cloudRevision:window.cloudRevision, borrado,
     cloudPending: true,
     data: data,
     couriersCreados: couriersCreados,
@@ -1122,13 +1223,15 @@ function guardarLocal(){
     ultimaCargaUndo: ultimaCargaUndo
   }));
 
+  pendienteActual=payload;
   // Cola secuencial para evitar que dos cambios rápidos se guarden fuera de orden.
   colaGuardado = colaGuardado
     .catch(() => {})
     .then(() => guardarEstadoIndexedDB(payload))
     .then(() => window.cloudSave(payload))
     .then(async () => {
-      window.cloudPending=false;
+      window.cloudPending=false;window.cloudReady=true;pendienteActual=null;
+      porId('retrySave').hidden=true;porId('fileInput').disabled=false;
       await guardarEstadoIndexedDB({...payload, cloudPending:false, cloudRevision:window.cloudRevision}).catch(console.warn);
       const status = document.getElementById("status");
       if (status && !String(status.textContent || "").includes("Procesando")) {
@@ -1138,12 +1241,14 @@ function guardarLocal(){
     })
     .catch(error => {
       window.cloudReady=false;
+      porId('retrySave').hidden=false;porId('fileInput').disabled=true;
+      porId('cloudStatus').textContent='Guardado pendiente · '+(error.code||'')+' '+error.message;
       console.error("Error guardando:", error);
       const status = document.getElementById("status");
-      if (status) status.innerHTML = "⚠ No se confirmó el guardado en Firebase. Existe una copia local; no cierres ni recargues sin exportar un respaldo.";
+      if (status) status.innerHTML = "⚠ No se confirmó el guardado en Firebase. La vista muestra cambios locales. Puede haber lotes ya guardados. Reintenta o exporta Excel antes de actualizar desde nube.";
       return false;
     });
-  colaGuardado.finally(()=>{window.cloudBusy=false;});
+  colaGuardado.finally(()=>{window.cloudBusy=false;setTimeout(siguiente,0);});
   return colaGuardado;
 }
 
@@ -1434,7 +1539,7 @@ function completarCanalSiVacio(fila, tipo){
 }
 
 function registrarCourier(){
-  if (!window.cloudReady || window.cloudBusy || (procesando && true)) { alert("Espera la sincronización o revisa el estado de Firebase."); return; }
+  if(!puedeEditar())return;
   const input = document.getElementById("nuevoCourier");
   const nombre = normalizarNombreCourier(input.value);
   const status = document.getElementById("status");
@@ -1464,7 +1569,7 @@ function registrarCourier(){
 }
 
 function eliminarCourierPorIndice(indice){
-  if (!window.cloudReady || window.cloudBusy || (procesando && true)) { alert("Espera la sincronización o revisa el estado de Firebase."); return; }
+  if(!puedeEditar())return;
   const nombre = couriersCreados[indice];
   if (!nombre) return;
 
@@ -1485,23 +1590,15 @@ function eliminarCourierPorIndice(indice){
   document.getElementById("status").innerHTML = `✔ Courier ${escaparHTML(nombre)} eliminado.`;
 }
 
-function procesar(){
-  if (!window.cloudReady || window.cloudBusy || (procesando && false)) { alert("Espera la sincronización o revisa el estado de Firebase."); return; }
-  if (procesando) return;
-
-  const fileInput=document.getElementById("fileInput");
-  const files=[...fileInput.files];
-  const tipo=tabActual;
-  const status=document.getElementById("status");
-  const fechaManual=fechaInputAFormato(document.getElementById("fechaManual").value);
+function procesar({files,tipo,fechaManual}){
+  const status=porId('status');
   const dateWarning=document.getElementById("dateWarning");
   dateWarning.textContent="";
 
   if (!files.length){ alert("Selecciona al menos un archivo."); return; }
   if (!tipo || tipo === "TOTAL" || !data[tipo]){
     alert("Selecciona primero la pestaña del courier donde deseas cargar el archivo.");
-    fileInput.value="";
-    return;
+    setTimeout(siguiente,0);return;
   }
 
   procesando=true;
@@ -1509,6 +1606,8 @@ function procesar(){
   status.innerHTML=`⏳ Revisando ${files.length} archivo(s) antes de cargar...`;
 
   const undoAntes=snapshotEstado();
+  const clave=r=>JSON.stringify(["NUMERO DE ORDEN","NO GUIA","COURIER"].map(k=>String(r[k]).trim()));
+  const existentesCarga=new Set(data[tipo].map(clave));
   let archivosProcesados=0, archivosOmitidos=0, filasNuevas=0, duplicados=0;
   let novedadesFecha=[];
 
@@ -1568,12 +1667,8 @@ function procesar(){
           if (fechaManual) fila["FECHA GUIA"]=fechaManual;
           fila["COURIER"]=tipo;
           completarCanalSiVacio(fila,tipo);
-          const existe=data[tipo].some(d=>
-            String(d["NUMERO DE ORDEN"]).trim()===String(fila["NUMERO DE ORDEN"]).trim() &&
-            String(d["NO GUIA"]).trim()===String(fila["NO GUIA"]).trim() &&
-            String(d["COURIER"]).trim()===String(fila["COURIER"]).trim()
-          );
-          if (!existe){ data[tipo].push(fila); filasNuevas++; }
+          const k=clave(fila);
+          if(!existentesCarga.has(k)){existentesCarga.add(k);data[tipo].push(fila);filasNuevas++;}
           else duplicados++;
         });
         archivosProcesados++;
@@ -1591,17 +1686,18 @@ function procesar(){
   (async()=>{
     for (const file of files) await leerArchivo(file);
 
-    if (archivosProcesados > 0){
+    if (filasNuevas > 0){
       ultimaCargaUndo=undoAntes;
-      guardarLocal();
+      status.textContent='Guardando '+filasNuevas+' registros de '+tipo+'…';
+      const ok=await guardarLocal(null,true);
       render();
-      ver(tipo);
+      if(!ok){procesando=false;status.classList.remove('processing');return}
     }
 
     try{
       status.classList.remove("processing");
       if (archivosProcesados > 0){
-        status.innerHTML=`✔ Carga completada: ${archivosProcesados} archivo(s) | Nuevos: ${filasNuevas} | Duplicados omitidos: ${duplicados}${archivosOmitidos ? ` | Archivos no cargados: ${archivosOmitidos}` : ""}`;
+        status.innerHTML=`✔ ${escaparHTML(tipo)} · ${filasNuevas?"Carga confirmada":"Sin cambios"}: ${archivosProcesados} archivo(s) | Nuevos: ${filasNuevas} | Duplicados omitidos: ${duplicados}${archivosOmitidos ? ` | Archivos no cargados: ${archivosOmitidos}` : ""}`;
       } else {
         status.innerHTML="Carga cancelada. No se realizaron cambios.";
       }
@@ -1613,7 +1709,7 @@ function procesar(){
       actualizarAuditoriaFechas();
     } finally {
       // Siempre liberar el flujo para que el siguiente archivo pueda cargarse.
-      fileInput.value="";
+      setTimeout(siguiente,0);
       procesando=false;
       status.classList.remove("processing");
     }
@@ -1621,13 +1717,13 @@ function procesar(){
     console.error("Error finalizando la carga:", err);
     status.classList.remove("processing");
     status.innerHTML="⚠ Ocurrió un error al finalizar la carga. Puedes volver a seleccionar el archivo.";
-    fileInput.value="";
+    setTimeout(siguiente,0);
     procesando=false;
   });
 }
 
 function deshacerUltimaCarga(){
-  if (!window.cloudReady || window.cloudBusy || (procesando && true)) { alert("Espera la sincronización o revisa el estado de Firebase."); return; }
+  if(!puedeEditar())return;
   if (!ultimaCargaUndo){ alert("No hay una carga reciente para deshacer."); return; }
   if (!confirm("¿Deshacer la última carga y volver exactamente al estado anterior?")) return;
   const snap=ultimaCargaUndo;
@@ -1650,7 +1746,7 @@ function fechaCorreccionActual(){
 }
 
 function corregirFechasFaltantes(){
-  if (!window.cloudReady || window.cloudBusy || (procesando && true)) { alert("Espera la sincronización o revisa el estado de Firebase."); return; }
+  if(!puedeEditar())return;
   const f=fechaCorreccionActual(); if (!f) return;
   const tipo=tabActual;
   if (!tipo || !data[tipo]) return;
@@ -1667,7 +1763,7 @@ function corregirFechasFaltantes(){
 }
 
 function corregirFechasFueraDeMes(){
-  if (!window.cloudReady || window.cloudBusy || (procesando && true)) { alert("Espera la sincronización o revisa el estado de Firebase."); return; }
+  if(!puedeEditar())return;
   const f=fechaCorreccionActual(); if (!f) return;
   const tipo=tabActual;
   if (!tipo || !data[tipo]) return;
@@ -2026,7 +2122,7 @@ function ordenarCodDistr(btn, direccion){
 }
 
 function aplicarCanalSeleccionado(canal){
-  if (!window.cloudReady || window.cloudBusy || (procesando && true)) { alert("Espera la sincronización o revisa el estado de Firebase."); return; }
+  if(!puedeEditar())return;
   if (!['SPO','HD','PUP'].includes(canal)) return;
 
   const panel = document.getElementById(`${tabActual}_PANEL`);
@@ -2168,7 +2264,7 @@ function exportar(){
 }
 
 function limpiar(){
-  if (!window.cloudReady || window.cloudBusy || (procesando && true)) { alert("Espera la sincronización o revisa el estado de Firebase."); return; }
+  if(!puedeEditar())return;
   if(confirm("¿Seguro que deseas borrar toda la información cargada?")){
     data = {
       SCG: [],
@@ -2191,7 +2287,11 @@ function activarProcesamientoAutomatico(){
   const fileInput = document.getElementById("fileInput");
   fileInput.addEventListener("change", function(){
     if (this.files && this.files.length){
-      procesar();
+      if(!window.cloudReady||!data[tabActual]||tabActual==='TOTAL'){
+        this.value='';porId('status').textContent='Elige la pestaña de un courier conectado antes de cargar.';return;
+      }
+      colaArchivos.push({files:[...this.files],tipo:tabActual,fechaManual:fechaInputAFormato(porId('fechaManual').value)});
+      this.value='';siguiente();
     }
   });
   document.getElementById("tipo")?.addEventListener("change", actualizarAuditoriaFechas);
@@ -2205,13 +2305,14 @@ async function iniciarSistema(){
   ver("SCG");
   let habiaData = false;
   try {
-    habiaData = await window.cloudLoad();
+    habiaData = await window.cloudLoad();porId('fileInput').disabled=false;
   } catch(error) {
     window.cloudReady=false;
+    porId('retrySave').hidden=false;
     const recuperado=await cargarLocal();
     render(); ver("SCG"); actualizarAuditoriaFechas();
     document.getElementById("status").textContent=recuperado?"Copia local disponible para consulta y exportación.":"Sin datos locales disponibles.";
-    document.getElementById("cloudStatus").textContent="Firebase no conectado · "+(error.code||error.message)+" · Comprueba la configuración y actualiza.";
+    document.getElementById("cloudStatus").textContent="Sincronización pausada · "+(error.code||"")+" "+error.message;
     return;
   }
   render();
@@ -2228,7 +2329,7 @@ async function iniciarSistema(){
 
 
 if(globalThis.__oriflameReleaseControl){
-globalThis.__oriflameReleaseControl.guard(()=>(procesando||!!window.cloudBusy||!!window.cloudPending));
+globalThis.__oriflameReleaseControl.guard(()=>(procesando||colaArchivos.length||panelDia.open||!!window.cloudBusy||!!window.cloudPending));
 }
 </script>
 <script type="module">
@@ -2241,7 +2342,23 @@ let baseline=new Map(), revision=0, meta='';
 const canonical=v=>JSON.stringify(v, (k,x)=>x&&typeof x==='object'&&!Array.isArray(x)?Object.fromEntries(Object.keys(x).sort().map(key=>[key,x[key]])):x);
 const status=t=>document.getElementById('cloudStatus').textContent=t;
 const digest=async t=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(t))),x=>x.toString(16).padStart(2,'0')).join('');
-async function flatten(p){const m=new Map();for(const [tipo,arr] of Object.entries(p.data)){const counts=new Map();for(const fila of arr){const key=JSON.stringify([tipo,String(fila['NO GUIA']??'').trim(),String(fila['NUMERO DE ORDEN']??'').trim()]);const n=counts.get(key)||0;counts.set(key,n+1);const id=await digest(key+'|'+n);m.set(id,{tipo,fila});}}return m;}
+const idsMemo=new Map();
+async function flatten(p){
+  const m=new Map();
+  let jobs=[];
+  for(const [tipo,arr] of Object.entries(p.data)){
+    const counts=new Map();
+    for(const fila of arr){
+      const key=JSON.stringify([tipo,String(fila['NO GUIA']??'').trim(),String(fila['NUMERO DE ORDEN']??'').trim()]);
+      const n=counts.get(key)||0;counts.set(key,n+1);
+      const k=key+'|'+n;
+      if(!idsMemo.has(k))idsMemo.set(k,digest(k));
+      jobs.push(idsMemo.get(k).then(id=>m.set(id,{tipo,fila})));
+      if(jobs.length>=128){await Promise.all(jobs);jobs=[]}
+    }
+  }
+  await Promise.all(jobs);return m;
+}
 // Source-side publication from confirmed consolidated rows. No raw-record scan or extra origin writes.
 const TG_DIST_CONFIG={apiKey:'AIzaSyDczABAPZMgxEothKSfeXMBPbQ9IkmVwQo',authDomain:'distribucion-b0ee1.firebaseapp.com',projectId:'distribucion-b0ee1',storageBucket:'distribucion-b0ee1.firebasestorage.app',messagingSenderId:'778400383934',appId:'1:778400383934:web:9192b990afcb338ba06fef'};
 const TG_DIST_APP='distribucion-emisor-consolidador-v1',TG_DIST_KEY='consolidador-dist-v1',TG_DIST_MAX=4000,TG_DIST_BATCH=350;
@@ -2394,10 +2511,87 @@ window.addEventListener('online',()=>{if(tgDistLocal().pending&&!window.cloudBus
 window.addEventListener('focus',()=>{const last=tgDistLocal();if(!window.cloudBusy&&last.period&&last.period!==tgDistPeriod())void tgDistSchedule(null,true)});
 
 window.cloudLoad=async()=>{await auth.authStateReady();if(!auth.currentUser)await signInAnonymously(auth);const a=await getDocFromServer(root);const q=await getDocsFromServer(rows);const b=await getDocFromServer(root);if((a.data()?.revision||0)!==(b.data()?.revision||0))throw Error('La base cambió durante la lectura. Recarga.');revision=b.data()?.revision||0;window.cloudRevision=revision;baseline=new Map(q.docs.map(d=>[d.id,d.data()]));const config=b.data()?.config||{couriersCreados:[],coloresCouriers:{}};meta=canonical(config);const p={data:{SCG:[],TRANSPORTE:[],GALAPAGOS:[]},...config,ultimaCargaUndo:null};for(const {tipo,fila} of baseline.values())(p.data[tipo]??=[]).push(fila);const local=await leerEstadoIndexedDB().catch(()=>null);
-if(local?.cloudPending){window.cloudPending=true;throw Error("Hay una copia local pendiente; exporta Excel antes de recuperar la nube.");}
+window.baseLeida=true;
+if(local?.cloudPending){
+  // A previous version did not store a revision. Resume only a verified append.
+  if(local.version===3&&local.cloudRevision==null&&local.ultimaCargaUndo?.data&&b.exists()){
+    const before=await flatten(local.ultimaCargaUndo), after=await flatten(local);
+    const unchanged=Object.entries(local.ultimaCargaUndo.data).every(([t,arr])=>arr.every((r,i)=>canonical(r)===canonical(local.data[t]?.[i])))&&before.size===baseline.size&&after.size>before.size&&
+      canonical(local.couriersCreados)===canonical(config.couriersCreados)&&
+      canonical(local.coloresCouriers)===canonical(config.coloresCouriers)&&
+      [...baseline].every(([id,v])=>canonical(v)===canonical(before.get(id))&&canonical(v)===canonical(after.get(id)));
+    if(unchanged)local.cloudRevision=revision;
+  }
+  pendienteActual=local;window.cloudPending=true;throw Error("Hay cambios pendientes. Reintenta o exporta Excel y actualiza desde nube.");}
 if(!b.exists()&&local?.data&&Object.values(local.data).some(arr=>Array.isArray(arr)&&arr.length)){window.cloudPending=true;throw Error("Existe una base previa en este navegador. Exporta Excel como respaldo antes de iniciar una base nueva.");}
-aplicarEstadoGuardado(p);await guardarEstadoIndexedDB({...p,cloudPending:false,cloudRevision:revision}).catch(console.warn);window.cloudReady=true;status('Firebase conectado · datos confirmados');tgDistConfirmed=b.exists();if(tgDistConfirmed)void tgDistSchedule();return b.exists();};
-window.cloudSave=async p=>{try{status('Sincronizando cambios…');const next=await flatten(p);const config={couriersCreados:p.couriersCreados,coloresCouriers:p.coloresCouriers};const changes=[];for(const [id,v] of next)if(canonical(v)!==canonical(baseline.get(id)))changes.push([id,v]);for(const id of baseline.keys())if(!next.has(id))changes.push([id,null]);if(!changes.length&&meta===canonical(config)){status('Firebase · sin cambios');if(tgDistConfirmed)void tgDistSchedule(revision);return;}if(changes.length>450)throw Error('La operación supera 450 cambios. Exporta respaldo y divide la carga.');await runTransaction(db,async tx=>{const snap=await tx.get(root);if((snap.data()?.revision||0)!==revision)throw Error('Otro usuario modificó la base. Exporta respaldo antes de recargar.');for(const [id,v] of changes){const ref=doc(rows,id);if(v)tx.set(ref,v);else tx.delete(ref);}tx.set(root,{revision:revision+1,config});});const previousRevision=revision;revision++;window.cloudRevision=revision;baseline=next;meta=canonical(config);status('Firebase · guardado confirmado ('+changes.length+' cambios)');tgDistConfirmed=true;void tgDistSchedule(previousRevision);}catch(e){window.cloudReady=false;status('NO SINCRONIZADO · '+e.message+' · Exporta respaldo antes de recargar.');throw e;}};
+aplicarEstadoGuardado(structuredClone(p));await guardarEstadoIndexedDB({...p,cloudPending:false,cloudRevision:revision}).catch(console.warn);window.cloudReady=true;status('Firebase conectado · datos confirmados');tgDistConfirmed=b.exists();if(tgDistConfirmed)void tgDistSchedule();return b.exists();};
+window.cloudSave=async p=>{
+  try{
+    status('Preparando cambios…');
+    let config={couriersCreados:p.couriersCreados,coloresCouriers:p.coloresCouriers};
+    const changes=[];
+    if(p.borrado){
+      const {tipo,fecha,n}=p.borrado;
+      if(!fechaFormatoAJS(fecha)||!n)throw Error('Fecha o cantidad inválida.');
+      config=JSON.parse(meta);
+      for(const [id,v] of baseline)
+        if(v.tipo===tipo&&coincideDia(v.fila,fecha))changes.push([id,null]);
+      if(changes.length!==n)throw Error('La cantidad a eliminar cambió. Actualiza desde nube.');
+    }else if(p.soloAgregar){
+      const initial=p.ultimaCargaUndo?.data;
+      if(!initial)throw Error('Falta la referencia de la carga anterior.');
+      const key=(tipo,fila)=>JSON.stringify([tipo,String(fila['NO GUIA']??'').trim(),String(fila['NUMERO DE ORDEN']??'').trim()]);
+      const known=new Map();
+      for(const v of baseline.values())known.set(key(v.tipo,v.fila),v);
+      for(const [tipo,arr] of Object.entries(p.data)){
+        if(!Array.isArray(initial[tipo])||arr.length<initial[tipo].length)throw Error('La base anterior cambió.');
+        for(const fila of arr.slice(initial[tipo].length)){
+          const k=key(tipo,fila), prev=known.get(k);
+          if(prev){
+            if(canonical(prev.fila)!==canonical(fila))throw Error('La guía ya existe con otros datos.');
+            continue;
+          }
+          const idPromise=digest(k+'|0');
+
+          const v={tipo,fila};changes.push([idPromise,v]);known.set(k,v);
+        }
+      }
+    }else{
+      const next=await flatten(p);
+      for(const [id,v] of next)if(canonical(v)!==canonical(baseline.get(id)))changes.push([id,v]);
+      for(const id of baseline.keys())if(!next.has(id))changes.push([id,null]);
+    }
+    if(p.soloAgregar)await Promise.all(changes.map(async c=>{c[0]=await c[0]}));
+    if(p.soloAgregar&&changes.some(([id,v])=>!v||baseline.has(id)))throw Error('La carga modificaría registros anteriores. Exporta Excel y actualiza desde nube.');
+    if(!changes.length&&meta===canonical(config)){status('Firebase · sin cambios');return}
+    const previousRevision=revision, size=400, total=Math.max(1,Math.ceil(changes.length/size));
+    baseline=new Map(baseline);
+    for(let i=0;i<total;i++){
+      const batch=changes.slice(i*size,(i+1)*size);
+      status('Guardando lote '+(i+1)+' de '+total+' · '+(i*size)+' de '+changes.length+' cambios confirmados');
+      await runTransaction(db,async tx=>{
+        const snap=await tx.get(root);
+        if((snap.data()?.revision||0)!==revision)throw Error('Otro usuario modificó la base. Exporta Excel y actualiza desde nube.');
+        for(const [id,v] of batch){
+          const ref=doc(rows,id);
+          if(v)tx.set(ref,v);else tx.delete(ref);
+        }
+        tx.set(root,{revision:revision+1,config});
+      });
+      for(const [id,v] of batch)if(v)baseline.set(id,v);else baseline.delete(id);
+      window.cloudRevision=++revision;meta=canonical(config);
+      p.cloudRevision=revision;
+      if(p.borrado)p.borrado.n-=batch.length;
+      if(i+1<total)await guardarEstadoIndexedDB(p);
+    }
+    status('Firebase · guardado confirmado ('+changes.length+' cambios)');
+    tgDistConfirmed=true;void tgDistSchedule(previousRevision);
+  }catch(e){
+    window.cloudReady=false;
+    status('Sin confirmar · '+(e.code||'')+' '+e.message+' · Reintenta o exporta Excel antes de actualizar.');
+    throw e;
+  }
+};
 iniciarSistema();
 
 if(globalThis.__oriflameReleaseControl){
