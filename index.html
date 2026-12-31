@@ -23,7 +23,7 @@
 // Independent static version check. Does not access Firebase.
 (function(){
  'use strict';
- const local={"app":"consolidador","release":202612310002,"version":"1.5"};
+ const local={"app":"consolidador","release":202612310003,"version":"1.6"};
  const PERIOD=300000, MIN_FOCUS=15000, TIMEOUT=8000;
  const guards=[], operations=new Set();
  let timer=null,flight=null,lastCheck=0,remote=null,banner=null,status=null,action=null,checkingUI=false,autoTried=false,majorHook=null,majorHandled=false,started=false,snoozeUntil=0;
@@ -906,6 +906,12 @@ details.courier-manager > summary::after{margin-left:auto}
  .working{order:2;width:100%;justify-content:space-between}
  .tabs .btn-tab{flex:1 1 auto;padding:10px;font-size:12px}
 }
+.pup-filter,.pup-apply{min-height:36px;border:1px solid #68cdb9;padding:7px 12px;border-radius:10px;font-size:12px;background:#e8faf5;color:#09574d}
+.pup-filter[aria-pressed="true"]{border-color:#136f60;background:#cef2e8}
+.pup-apply{background:#086855;border-color:#086855;color:white}
+.pup-apply[hidden]{display:none}
+.pup-apply:disabled{opacity:.65;cursor:default}
+tr[data-pup="1"] .sticky-canal{font-weight:700;color:#086855}
 </style>
 </head>
 
@@ -952,7 +958,7 @@ details.courier-manager > summary::after{margin-left:auto}
     <div class="status" id="status">Cargando información guardada...</div>
     <div class="note" id="pendientes" role="status"></div>
     <button id="cancelarCola" hidden onclick="colaArchivos.length=0;mostrarCola()">Quitar archivos en cola</button>
-    <div class="note" id="cloudStatus">v1.5 · Cargando componentes de Firebase…</div>
+    <div class="note" id="cloudStatus">v1.6 · Cargando componentes de Firebase…</div>
 
     <button id="retrySave" type="button" hidden onclick="reintentar()">Reintentar sincronización</button>
     <div class="note" style="margin-top:10px;padding:10px 12px;border:1px solid #cce4da;border-radius:9px;background:#edf7f1;color:#165d49">
@@ -1215,7 +1221,7 @@ async function reintentar(){
     return;
   }
   if(p.version===3&&!confirm('Se verificó que la carga anterior solo añade registros. ¿Guardar los registros pendientes en Firebase?'))return;
-  if(await guardarLocal(p.borrado,p.soloAgregar||p.version===3)){
+  if(await guardarLocal(p.borrado,p.soloAgregar||p.version===3,p.canales)){
     render();porId('status').textContent='Cambios confirmados en Firebase.';
   }
 }
@@ -1230,17 +1236,17 @@ async function actualizarDesdeNube(){
     colaArchivos.length=0;
     return iniciarSistema(true);
   }
-  colaArchivos.length=0;location.reload();
+  colaArchivos.length=0;mostrarCola();return iniciarSistema(true);
 }
 window.addEventListener("beforeunload", e => {
   if (window.cloudBusy || window.cloudPending || procesando || colaArchivos.length) { e.preventDefault(); e.returnValue = ""; }
 });
-function guardarLocal(borrado=null,soloAgregar=false){
+function guardarLocal(borrado=null,soloAgregar=false,canales=null){
   window.cloudBusy=true;
   window.cloudPending=true;
   const payload = JSON.parse(JSON.stringify({
     timestamp: new Date().toISOString(),
-    version: 4, soloAgregar, cloudRevision:window.cloudRevision, borrado,
+    version: 4, soloAgregar, canales, cloudRevision:window.cloudRevision, borrado,
     cloudPending: true,
     data: data,
     couriersCreados: couriersCreados,
@@ -1257,7 +1263,7 @@ function guardarLocal(borrado=null,soloAgregar=false){
     .then(async () => {
       window.cloudPending=false;window.cloudReady=true;pendienteActual=null;
       porId('retrySave').hidden=true;porId('fileInput').disabled=tabActual==='TOTAL';
-      await guardarEstadoIndexedDB({...payload, cloudPending:false, cloudRevision:window.cloudRevision}).catch(console.warn);
+      await guardarEstadoIndexedDB(window.copiaConfirmada(payload)).catch(console.warn);
       const status = document.getElementById("status");
       if (status && !String(status.textContent || "").includes("Procesando")) {
         status.dataset.guardado = payload.timestamp;
@@ -1534,7 +1540,7 @@ function mapearFila(row){
 
     if (key === "NO GUIA" || key === "N GUIA" || key === "GUIA") nueva["NO GUIA"] = value;
     else if (key === "FECHA GUIA") nueva["FECHA GUIA"] = formatearFecha(value);
-    else if (key === "COD DISTR" || key === "COD DISTR.") nueva["COD DISTR."] = value;
+    else if (["COD DISTR","COD DISTRIBUCION","CODIGO DISTRIBUCION","CODIGO DE DISTRIBUCION","COD DISTRIB","COD DISTRIBUIDOR","COD DE DISTRIBUCION"].includes(key.replace(/_/g," "))) nueva["COD DISTR."] = value;
     else if (key.includes("NOMBRE DESTINATARIO") || key.includes("DESTINATARIO")) nueva["NOMBRE DESTINATARIO"] = value;
     else if (key.includes("DIRECCION ENVIO") || key === "DIRECCION") nueva["DIRECCION ENVIO"] = value;
     else if (key === "BARRIO") nueva["BARRIO"] = value;
@@ -1858,6 +1864,7 @@ function renderKPIs(){
 }
 
 function construirTabla(registros, titulo, color){
+  const ultima=ultimaFechaRegistros(registros);
   const hColor = color || "var(--ofi-dark-green)";
   // En pantalla CANAL se muestra junto a NO GUIA para agilizar la revisión.
   // El orden original de columnas se conserva al exportar a Excel.
@@ -1871,7 +1878,7 @@ function construirTabla(registros, titulo, color){
       <div class="panel-title">
         <h3 style="color:${hColor}">${escaparHTML(titulo)}</h3>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-          <span class="tag" style="color:${hColor};border-color:${hColor};opacity:.88">${ultimaFechaRegistros(registros) ? `Cargado hasta ${escaparHTML(ultimaFechaRegistros(registros))}` : "Sin cargas"}</span>
+          <span class="tag" style="color:${hColor};border-color:${hColor};opacity:.88">${ultima ? `Cargado hasta ${escaparHTML(ultima)}` : "Sin cargas"}</span>
           <span class="tag" style="color:${invalidas ? '#c0392b' : hColor};border-color:${invalidas ? '#e74c3c' : hColor}">${registros.length} registros${invalidas ? ` · ⚠ ${invalidas} revisar courier` : ""}</span>
         </div>
       </div>
@@ -1894,6 +1901,8 @@ function construirTabla(registros, titulo, color){
           <span class="filter-count">${registros.length} visibles</span>
         </div>
         <div class="table-filter-group">
+          ${titulo==='SERVIENTREGA'?`<button type="button" class="pup-filter" aria-pressed="false" title="Códigos de distribución 500–599 y 5000–5999" onclick="filtrarPup(this)">Filtrar PUP</button>
+          <button type="button" class="pup-apply" hidden onclick="asignarPup(this)">Asignar PUP</button>`:''}
           <button class="btn-vacios" data-solo-vacios="false" onclick="toggleVerVacios(this)">Vacíos CANAL (${registros.filter(r => esVacio(r["CANAL"])).length})</button>
         </div>
       </div>
@@ -1924,7 +1933,7 @@ function construirTabla(registros, titulo, color){
     const codDistr = String(r["COD DISTR."] ?? "").trim();
     const fechaGuia = String(r["FECHA GUIA"] ?? "").trim();
     const canalFila = String(r["CANAL"] ?? "").trim();
-    html += `<tr data-cod-distr="${escaparHTML(codDistr)}" data-fecha-guia="${escaparHTML(fechaGuia)}" data-canal="${escaparHTML(canalFila)}"${warning ? ' class="row-courier-warning" title="La guía no coincide con el consecutivo esperado para este courier"' : ''}>`;
+    html += `<tr data-pup="${titulo==='SERVIENTREGA'&&codigoPup(codDistr)?1:0}" data-cod-distr="${escaparHTML(codDistr)}" data-fecha-guia="${escaparHTML(fechaGuia)}" data-canal="${escaparHTML(canalFila)}"${warning ? ' class="row-courier-warning" title="La guía no coincide con el consecutivo esperado para este courier"' : ''}>`;
     html += `<td class="select-col sticky-select"><input type="checkbox" class="row-select" data-row-index="${index}" onchange="actualizarEstiloSeleccion(this)"></td>`;
     columnasVista.forEach(c => {
       const stickyClass = c === "NO GUIA" ? "sticky-guia" : c === "CANAL" ? "sticky-canal" : "";
@@ -1942,8 +1951,8 @@ function construirTabla(registros, titulo, color){
   return html;
 }
 
-function sincronizarBarrasHorizontales(){
-  document.querySelectorAll('.card').forEach(card => {
+function sincronizarBarrasHorizontales(origen=document){
+  (origen?.querySelectorAll?origen:document).querySelectorAll('.card').forEach(card => {
     const top = card.querySelector('.top-scroll');
     const inner = card.querySelector('.top-scroll-inner');
     const wrap = card.querySelector('.table-wrap');
@@ -1951,6 +1960,8 @@ function sincronizarBarrasHorizontales(){
     if (!top || !inner || !wrap || !table) return;
 
     inner.style.width = `${table.scrollWidth}px`;
+    if(top.dataset.sync==='1')return;
+    top.dataset.sync='1';
     let syncing = false;
 
     top.addEventListener('scroll', () => {
@@ -1985,8 +1996,7 @@ function casillasVisiblesDelPanel(panel){
     .filter(Boolean);
 }
 
-function activarSeleccionRapida(){
-  document.querySelectorAll('[id$="_PANEL"]').forEach(panel => {
+function activarSeleccionRapida(panel){
     panel.querySelectorAll('.row-select').forEach(chk => {
       chk.onmousedown = function(e){
         if (e.button !== 0) return;
@@ -2023,7 +2033,6 @@ function activarSeleccionRapida(){
         ultimaCasillaSeleccionada = chk;
       };
     });
-  });
 }
 
 document.addEventListener('mouseup', () => { seleccionArrastreActiva = false; });
@@ -2049,11 +2058,74 @@ function fechaComparable(valor){
 }
 
 function ultimaFechaRegistros(registros){
-  const fechas = (registros || [])
-    .map(r => formatearFecha(r["FECHA GUIA"]))
-    .filter(Boolean)
-    .sort((a,b) => fechaComparable(a) - fechaComparable(b));
-  return fechas.length ? fechas[fechas.length - 1] : "";
+  let ultima='',max=-Infinity;
+  for(const r of registros||[]){
+    const f=formatearFecha(r['FECHA GUIA']);
+    if(!f)continue;
+    const valor=fechaComparable(f);
+    if(valor>max){ultima=f;max=valor}
+  }
+  return ultima;
+}
+
+function codigoPup(valor){
+  const s=String(valor??'').trim();
+  return /^0*5(?:\d{2}|\d{3})$/.test(s);
+}
+function claveCanal(tipo,r){
+  return JSON.stringify([tipo,...['NO GUIA','NUMERO DE ORDEN','FECHA GUIA','COD DISTR.'].map(k=>String(r[k]??'').trim())]);
+}
+function filtrarPup(btn){
+  if(tabActual!=='SERVIENTREGA')return;
+  const panel=btn.closest('[id$="_PANEL"]');
+  const activo=btn.getAttribute('aria-pressed')!=='true';
+  btn.setAttribute('aria-pressed',String(activo));
+  btn.textContent=activo?'Quitar filtro PUP':'Filtrar PUP';
+  aplicarFiltrosTabla(panel);
+}
+function candidatosPup(panel){
+  if(tabActual!=='SERVIENTREGA'||panel.id!=='SERVIENTREGA_PANEL'||panel.querySelector('.pup-filter')?.getAttribute('aria-pressed')!=='true')return [];
+  const fecha=panel.querySelector('.filtro-fecha')?.value||'';
+  const vacios=panel.querySelector('.btn-vacios')?.dataset.soloVacios==='true';
+  return data.SERVIENTREGA.filter(r=>codigoPup(r['COD DISTR.'])&&
+    (!fecha||String(r['FECHA GUIA']??'').trim()===fecha)&&(!vacios||esVacio(r.CANAL))&&
+    String(r.CANAL??'').trim().toUpperCase()!=='PUP');
+}
+async function asignarPup(btn){
+  if(!puedeEditar()||tabActual!=='SERVIENTREGA')return;
+  const panel=btn.closest('[id$="_PANEL"]'),filas=candidatosPup(panel);
+  if(!filas.length)return;
+  const previas=filas.filter(r=>!esVacio(r.CANAL)).length;
+  const fecha=panel.querySelector('.filtro-fecha')?.value||'Todas las fechas';
+  if(!confirm('SERVIENTREGA · '+fecha+'\n¿Asignar PUP a '+filas.length+' registros filtrados?\nCódigos de distribución 500–599 y 5000–5999.'+(previas?'\nSe reemplazará el canal actual de '+previas+' registros.':'')))return;
+  const cambios=filas.map(r=>({clave:claveCanal('SERVIENTREGA',r),antes:r.CANAL??'',canal:'PUP'}));
+  filas.forEach(r=>r.CANAL='PUP');
+  btn.disabled=true;
+  porId('status').textContent='Guardando '+filas.length+' canales PUP en Servientrega…';
+  const guardar=guardarLocal(null,false,cambios);
+  actualizarCanalesDOM('SERVIENTREGA');
+  const ok=await guardar;
+  if(ok)porId('status').textContent='Servientrega · '+filas.length+' registros confirmados en PUP · '+fecha;
+}
+function actualizarCanalesDOM(tipo){
+  for(const t of new Set([tipo,'TOTAL'])){
+    const panel=porId(t+'_PANEL');
+    if(!panel?.dataset.listo)continue;
+    if(t!==tabActual){panel.innerHTML='';delete panel.dataset.listo;continue}
+    const arr=t==='TOTAL'?todosLosTipos().flatMap(k=>data[k]||[]):data[t];
+    panel.querySelectorAll('tbody tr').forEach(tr=>{
+      const chk=tr.querySelector('.row-select'),r=arr[Number(chk.dataset.rowIndex)];
+      const canal=String(r?.CANAL??'').trim();
+      if(tr.dataset.canal!==canal){
+        tr.dataset.canal=canal;
+        tr.querySelector('.sticky-canal').textContent=canal;
+      }
+      if(chk.checked){chk.checked=false;actualizarEstiloSeleccion(chk)}
+    });
+    const v=panel.querySelector('.btn-vacios'),n=arr.filter(r=>esVacio(r.CANAL)).length;
+    v.textContent=v.dataset.soloVacios==='true'?'Ver todos ('+n+' vacíos)':'Vacíos CANAL ('+n+')';
+    aplicarFiltrosTabla(panel);
+  }
 }
 
 function aplicarFiltrosTabla(panel){
@@ -2062,15 +2134,23 @@ function aplicarFiltrosTabla(panel){
   const fecha = select ? select.value : '';
   const btnVacios = panel.querySelector('.btn-vacios');
   const soloVacios = btnVacios?.dataset.soloVacios === 'true';
+  const soloPup=panel.querySelector('.pup-filter')?.getAttribute('aria-pressed')==='true';
+  const aplicar=panel.querySelector('.pup-apply');
+  if(aplicar){
+    aplicar.hidden=!soloPup;
+    const n=soloPup?candidatosPup(panel).length:0;
+    aplicar.disabled=!n;
+    aplicar.textContent=n?'Asignar PUP ('+n+')':'Sin cambios pendientes';
+  }
   let visibles = 0;
 
   panel.querySelectorAll('tbody tr').forEach(tr => {
     const coincideFecha = !fecha || tr.dataset.fechaGuia === fecha;
     const canalVacio = !String(tr.dataset.canal || '').trim();
-    const mostrar = coincideFecha && (!soloVacios || canalVacio);
+    const mostrar = (!soloPup||tr.dataset.pup==="1") && coincideFecha && (!soloVacios || canalVacio);
     tr.style.display = mostrar ? '' : 'none';
     const chk = tr.querySelector('.row-select');
-    if (!mostrar && chk) chk.checked = false;
+    if (!mostrar && chk?.checked){chk.checked=false;actualizarEstiloSeleccion(chk)}
     if (mostrar) visibles++;
   });
 
@@ -2146,7 +2226,7 @@ function ordenarCodDistr(btn, direccion){
   filas.forEach(f => tbody.appendChild(f));
 }
 
-function aplicarCanalSeleccionado(canal){
+async function aplicarCanalSeleccionado(canal){
   if(!puedeEditar())return;
   if (!['SPO','HD','PUP'].includes(canal)) return;
 
@@ -2168,10 +2248,10 @@ function aplicarCanalSeleccionado(canal){
     if (Number.isInteger(index) && registros[index]) registros[index]['CANAL'] = canal;
   });
 
-  guardarLocal();
-  render();
-  ver(tabActual);
-  document.getElementById('status').innerHTML = `✔ Canal ${canal} asignado a ${seleccionados.length} registro(s).`;
+  const activo=tabActual;
+  const guardado=guardarLocal();
+  if(activo==='TOTAL')render();else actualizarCanalesDOM(activo);
+  if(await guardado)porId('status').textContent='Canal '+canal+' confirmado en '+seleccionados.length+' registros de '+activo+'.';
 }
 
 function renderTabs(){
@@ -2199,23 +2279,8 @@ function render(){
   renderKPIs();
   renderTabs();
 
-  let cont = document.getElementById("tablas");
-  let html = "";
-
-  TIPOS_FIJOS.forEach((t, index) => {
-    html += `<div id="${t}_PANEL" class="${index === 0 ? "" : "hidden"}">${construirTabla(data[t], t)}</div>`;
-  });
-
-  couriersCreados.forEach(t => {
-    html += `<div id="${t}_PANEL" class="hidden">${construirTabla(data[t] || [], t, obtenerColorCourier(t))}</div>`;
-  });
-
-  const total = todosLosTipos().flatMap(t => data[t] || []);
-  html += `<div id="TOTAL_PANEL" class="hidden">${construirTabla(total, "CONSOLIDADO GENERAL")}</div>`;
-  cont.innerHTML = html;
-  activarSeleccionRapida();
-  requestAnimationFrame(sincronizarBarrasHorizontales);
-
+  ultimaCasillaSeleccionada=null;
+  porId('tablas').innerHTML=[...todosLosTipos(),'TOTAL'].map(t=>`<div class="hidden" id="${escaparHTML(t)}_PANEL"></div>`).join('');
   const destino = tabActual === "TOTAL" || todosLosTipos().includes(tabActual) ? tabActual : "SCG";
   ver(destino);
   actualizarAuditoriaFechas();
@@ -2231,6 +2296,14 @@ function ver(tab){
   document.getElementById(`${tab}_PANEL`)?.classList.remove("hidden");
   document.getElementById(`btn-${tab}`)?.classList.add("active");
   tabActual = tab;
+  const panel=porId(tab+'_PANEL');
+  if(panel&&!panel.dataset.listo){
+    const arr=tab==='TOTAL'?todosLosTipos().flatMap(t=>data[t]||[]):data[tab]||[];
+    panel.innerHTML=construirTabla(arr,tab==='TOTAL'?'CONSOLIDADO GENERAL':tab,couriersCreados.includes(tab)?obtenerColorCourier(tab):undefined);
+    panel.dataset.listo='1';
+    activarSeleccionRapida(panel);
+  }
+  if(panel)requestAnimationFrame(()=>sincronizarBarrasHorizontales(panel));
   const total=tab==='TOTAL';
   porId('workingLabel').textContent=total?'Vista activa':'Courier activo';
   porId('workingName').textContent=total?'CONSOLIDADO':tab;
@@ -2336,7 +2409,7 @@ function conPlazo(nombre,operacion,ms=25000){
     reloj=setTimeout(()=>reject(Error('Sin respuesta en '+Math.round(ms/1000)+' s')),ms)
   })]).finally(()=>clearTimeout(reloj));
 }
-function avisoConexion(mensaje){porId('cloudStatus').textContent='v1.5 · '+mensaje}
+function avisoConexion(mensaje){porId('cloudStatus').textContent='v1.6 · '+mensaje}
 const vigilarModulo=setTimeout(()=>{
   avisoConexion('No inició Firebase. Comprueba el acceso a www.gstatic.com y reintenta.');
   porId('retrySave').hidden=false;
@@ -2359,7 +2432,7 @@ async function iniciarSistema(reemplazar=false){
     if(local?.cloudPending)window.cloudPending=true;
     const habiaData=await window.cloudLoad(local,paso,reemplazar);
     paso('Preparando tablas');
-    render();ver('SCG');
+    render();
     window.cloudReady=true;window.cloudPending=false;pendienteActual=null;
     porId('fileInput').disabled=tabActual==='TOTAL';
     porId('status').textContent=habiaData?'Información recuperada · '+totalRegistros()+' registros.':'Sin información guardada todavía.';
@@ -2372,7 +2445,7 @@ async function iniciarSistema(reemplazar=false){
     porId('status').textContent='Edición pausada. Puedes reintentar sin borrar datos.';
     if(local?.data){
       try{
-        aplicarEstadoGuardado(local);render();
+        aplicarEstadoGuardado(structuredClone(local));render();
         porId('status').textContent='Copia local · '+totalRegistros()+' registros · solo consulta y exportación.';
       }catch(e){console.warn(e)}
     }
@@ -2560,14 +2633,41 @@ document.getElementById('tgDistRetry').addEventListener('click',()=>{if(!window.
 window.addEventListener('online',()=>{if(tgDistLocal().pending&&!window.cloudBusy)void tgDistSchedule(null,true)});
 window.addEventListener('focus',()=>{const last=tgDistLocal();if(!window.cloudBusy&&last.period&&last.period!==tgDistPeriod())void tgDistSchedule(null,true)});
 
+// El índice local y las filas se guardan juntos en la misma transacción de IndexedDB.
+window.copiaConfirmada=payload=>{
+  const grupos={SCG:[],TRANSPORTE:[],GALAPAGOS:[]},ids={};
+  for(const [id,{tipo,fila}] of baseline){
+    (grupos[tipo]??=[]).push(fila);
+    (ids[tipo]??=[]).push(id);
+  }
+  return {...payload,...JSON.parse(meta),data:grupos,ids,origen:'provisiong-courier/estado',cantidad:baseline.size,
+    cloudPending:false,cloudRevision:revision,canales:null,borrado:null};
+};
+function recuperarIndice(local,rootSnap){
+  if(!rootSnap.exists()||!local||local.cloudPending||local.origen!=='provisiong-courier/estado'||
+     !local.ids||!local.cantidad||!Number.isInteger(local.cloudRevision)||local.cloudRevision!==rootSnap.data().revision||
+     canonical({couriersCreados:local.couriersCreados,coloresCouriers:local.coloresCouriers})!==canonical(rootSnap.data().config))return null;
+  const mapa=new Map();
+  for(const [tipo,arr] of Object.entries(local.data||{})){
+    const ids=local.ids[tipo]||[];
+    if(!Array.isArray(arr)||arr.length!==ids.length)return null;
+    for(let i=0;i<arr.length;i++){
+      if(!arr[i]||typeof ids[i]!=='string'||!ids[i]||ids[i].includes('/'))return null;
+      mapa.set(ids[i],{tipo,fila:arr[i]});
+    }
+  }
+  return mapa.size===local.cantidad?mapa:null;
+}
 window.publicarConfirmado=()=>{if(tgDistConfirmed)void tgDistSchedule()};
 window.cloudLoad=async(local,paso,reemplazar=false)=>{
   const leer=(nombre,fn,ms)=>{paso(nombre);return conPlazo(nombre,fn,ms)};
   await leer('Abriendo sesión',()=>auth.authStateReady(),15000);
   if(!auth.currentUser)await leer('Autenticación anónima',()=>signInAnonymously(auth));
   let a=await leer('Consultando estado en Firestore',()=>getDocFromServer(root));
-  let b,lista;
-  for(let intento=0;intento<2;intento++){
+  const cache=reemplazar?null:recuperarIndice(local,a);
+  let b=a,lista=cache;
+  if(cache)paso('Revisión confirmada · recuperando '+cache.size+' guías del navegador');
+  if(!cache)for(let intento=0;intento<2;intento++){
     lista=new Map();
     let cursor=null;
     do{
@@ -2609,7 +2709,7 @@ if(local?.cloudPending&&!reemplazar){
 if(!b.exists()&&local?.data&&Object.values(local.data).some(arr=>Array.isArray(arr)&&arr.length)){window.cloudPending=true;throw Error("Existe una base previa en este navegador. Exporta Excel como respaldo antes de iniciar una base nueva.");}
 const actual=await leer('Validando cambios del navegador',leerEstadoIndexedDB,9000);
 if(actual?.cloudPending&&(!reemplazar||actual.timestamp!==local?.timestamp))throw Error('Hay cambios pendientes en otra pestaña. Reintenta después de guardarlos.');
-await leer('Guardando copia local',()=>guardarEstadoIndexedDB({...p,cloudPending:false,cloudRevision:revision}),20000);
+if(!cache)await leer('Guardando copia local',()=>guardarEstadoIndexedDB(window.copiaConfirmada(p)),20000);
 aplicarEstadoGuardado(structuredClone(p));tgDistConfirmed=b.exists();return b.exists();
 };
 window.cloudSave=async p=>{
@@ -2617,7 +2717,23 @@ window.cloudSave=async p=>{
     status('Preparando cambios…');
     let config={couriersCreados:p.couriersCreados,coloresCouriers:p.coloresCouriers};
     const changes=[];
-    if(p.borrado){
+    if(p.canales?.length){
+      config=JSON.parse(meta);
+      const pendientes=new Map(p.canales.map(c=>[c.clave,c]));
+      if(pendientes.size!==p.canales.length)throw Error('Existen guías duplicadas con la misma orden. Revisa la base.');
+      const vistos=new Set();
+      for(const [id,v] of baseline){
+        if(v.tipo!=='SERVIENTREGA'||!codigoPup(v.fila['COD DISTR.']))continue;
+        const k=claveCanal(v.tipo,v.fila),c=pendientes.get(k);
+        if(!c)continue;
+        if(vistos.has(k)||c.canal!=='PUP')throw Error('No se pudo identificar una guía única.');
+        vistos.add(k);
+        if(v.fila.CANAL==='PUP')continue;
+        if((v.fila.CANAL??'')!==c.antes&&!(v.fila.CANAL==='Co.'&&c.antes==='SPO'))throw Error('Cambió el canal de una guía. Actualiza desde nube.');
+        changes.push([id,{...v,fila:{...v.fila,CANAL:'PUP'}}]);
+      }
+      if(vistos.size!==pendientes.size)throw Error('Faltan registros por validar. Actualiza desde nube.');
+    }else if(p.borrado){
       const {tipo,fecha,n}=p.borrado;
       if(!fechaFormatoAJS(fecha)||!n)throw Error('Fecha o cantidad inválida.');
       config=JSON.parse(meta);
