@@ -23,7 +23,7 @@
 // Independent static version check. Does not access Firebase.
 (function(){
  'use strict';
- const local={"app":"consolidador","release":202612310001,"version":"1.4"};
+ const local={"app":"consolidador","release":202612310002,"version":"1.5"};
  const PERIOD=300000, MIN_FOCUS=15000, TIMEOUT=8000;
  const guards=[], operations=new Set();
  let timer=null,flight=null,lastCheck=0,remote=null,banner=null,status=null,action=null,checkingUI=false,autoTried=false,majorHook=null,majorHandled=false,started=false,snoozeUntil=0;
@@ -885,6 +885,27 @@
     background:#eefaf8 !important;
   }
 
+.hero{display:flow-root}
+.cloud-refresh{float:right;display:inline-flex;align-items:center;gap:8px;background:#fff;color:#115951;border:1px solid #ffffff80;padding:10px 14px;margin-left:14px;font-size:13px}
+details.courier-manager > summary{justify-content:flex-start;padding:12px 18px;flex-wrap:wrap}
+details.courier-manager > summary::after{margin-left:auto}
+.working{display:inline-flex;align-items:center;flex-wrap:wrap;gap:8px;background:#e6f7f2;color:#21544e;padding:5px 5px 5px 12px;border-radius:10px;font-size:13px;max-width:100%}
+#workingName{display:inline-flex;align-items:center;gap:9px;padding:8px 13px;font-size:16px;letter-spacing:.35px;background:#084f49;color:white;border-radius:7px;overflow-wrap:anywhere;min-width:0}
+#workingName::before,.tabs .btn-tab::before{content:"";width:10px;height:10px;flex:none;border-radius:50%;background:var(--tab-color,#43c9b7);box-shadow:0 0 0 1px #0001}
+#workingName::before{background:var(--working-color,#43c9b7);box-shadow:0 0 0 2px #ffffff70}
+.tabs{gap:10px}
+.tabs .btn-tab{display:inline-flex;align-items:center;justify-content:center;gap:8px;background:#fff;color:#344e4b;border:1px solid #b6d8d4;min-height:44px;overflow-wrap:anywhere}
+.tabs .btn-tab.active{background:#084f49;border-color:#084f49;color:white;box-shadow:0 0 0 3px #8be1cd;transform:none}
+.tabs .btn-tab.active::before{content:"✓";width:17px;height:17px;line-height:17px;color:#084f49;font-size:13px;background:white;font-weight:900}
+.tabs .btn-tab.active::after{content:"";width:10px;height:10px;flex:none;border-radius:50%;background:var(--tab-color,#43c9b7);box-shadow:0 0 0 1px #ffffffaa}
+#uploadHint{color:#195f57;font-weight:600}
+@media(max-width:640px){
+ .wrap{padding:12px}.hero{padding:15px}.hero h1{clear:both;font-size:23px}
+ .cloud-refresh{margin:0 0 12px auto;font-size:12px;padding:8px 10px}
+ details.courier-manager > summary{gap:9px;padding:12px}
+ .working{order:2;width:100%;justify-content:space-between}
+ .tabs .btn-tab{flex:1 1 auto;padding:10px;font-size:12px}
+}
 </style>
 </head>
 
@@ -892,6 +913,7 @@
 <div class="wrap" id="workspace">
 
   <div class="hero">
+    <button class="cloud-refresh" type="button" onclick="actualizarDesdeNube()"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 5v6h-6M3 19v-6h6M4 8a9 9 0 0 1 17 3M3 13a9 9 0 0 0 17 3"/></svg>Actualizar desde nube</button>
     <h1>Consolidador de Couriers</h1>
     <p>Carga diaria de bases, acumulación mensual y exportación consolidada por courier.</p>
   </div>
@@ -899,7 +921,7 @@
   <div class="summary" id="summary"></div>
 
   <details class="card courier-manager">
-    <summary>Administrar couriers</summary>
+    <summary><span>Administrar couriers</span><span class="working" role="status" aria-live="polite" aria-atomic="true"><span id="workingLabel">Courier activo</span><span id="workingName">SCG</span></span></summary>
     <div class="manager-body">
       <div class="manager-create">
         <input type="text" id="nuevoCourier" placeholder="Nombre del nuevo courier">
@@ -913,7 +935,7 @@
     <div class="section-head">
       <div>
         <h2>Carga de archivos</h2>
-        <p>Selecciona el courier y carga la base correspondiente.</p>
+        <p id="uploadHint">Selecciona el courier y carga la base correspondiente.</p>
       </div>
     </div>
     <div class="controls">
@@ -930,8 +952,8 @@
     <div class="status" id="status">Cargando información guardada...</div>
     <div class="note" id="pendientes" role="status"></div>
     <button id="cancelarCola" hidden onclick="colaArchivos.length=0;mostrarCola()">Quitar archivos en cola</button>
-    <div class="note" id="cloudStatus">v1.4 · Cargando componentes de Firebase…</div><button class="btn-tab" onclick="actualizarDesdeNube()">Actualizar desde nube</button>
-    <button class="btn-tab" onclick="abrirDias()">Eliminar por día · Ctrl+O</button>
+    <div class="note" id="cloudStatus">v1.5 · Cargando componentes de Firebase…</div>
+
     <button id="retrySave" type="button" hidden onclick="reintentar()">Reintentar sincronización</button>
     <div class="note" style="margin-top:10px;padding:10px 12px;border:1px solid #cce4da;border-radius:9px;background:#edf7f1;color:#165d49">
       <strong>Publicación automática · Distribución</strong>
@@ -1234,7 +1256,7 @@ function guardarLocal(borrado=null,soloAgregar=false){
     .then(() => window.cloudSave(payload))
     .then(async () => {
       window.cloudPending=false;window.cloudReady=true;pendienteActual=null;
-      porId('retrySave').hidden=true;porId('fileInput').disabled=false;
+      porId('retrySave').hidden=true;porId('fileInput').disabled=tabActual==='TOTAL';
       await guardarEstadoIndexedDB({...payload, cloudPending:false, cloudRevision:window.cloudRevision}).catch(console.warn);
       const status = document.getElementById("status");
       if (status && !String(status.textContent || "").includes("Procesando")) {
@@ -2209,6 +2231,13 @@ function ver(tab){
   document.getElementById(`${tab}_PANEL`)?.classList.remove("hidden");
   document.getElementById(`btn-${tab}`)?.classList.add("active");
   tabActual = tab;
+  const total=tab==='TOTAL';
+  porId('workingLabel').textContent=total?'Vista activa':'Courier activo';
+  porId('workingName').textContent=total?'CONSOLIDADO':tab;
+  porId('workingName').style.setProperty('--working-color',couriersCreados.includes(tab)?obtenerColorCourier(tab):'#43c9b7');
+  porId('uploadHint').textContent=total?'Selecciona un courier para cargar archivos.':'Los archivos se cargarán en '+tab+'.';
+  porId('fileInput').disabled=total||!window.cloudReady;
+  for(const t of [...todosLosTipos(),'TOTAL'])porId('btn-'+t)?.setAttribute('aria-pressed',String(tab===t));
   if (tab !== "TOTAL" && todosLosTipos().includes(tab)) {
     const sel=document.getElementById("tipo");
     if (sel) sel.value=tab;
@@ -2307,7 +2336,7 @@ function conPlazo(nombre,operacion,ms=25000){
     reloj=setTimeout(()=>reject(Error('Sin respuesta en '+Math.round(ms/1000)+' s')),ms)
   })]).finally(()=>clearTimeout(reloj));
 }
-function avisoConexion(mensaje){porId('cloudStatus').textContent='v1.4 · '+mensaje}
+function avisoConexion(mensaje){porId('cloudStatus').textContent='v1.5 · '+mensaje}
 const vigilarModulo=setTimeout(()=>{
   avisoConexion('No inició Firebase. Comprueba el acceso a www.gstatic.com y reintenta.');
   porId('retrySave').hidden=false;
@@ -2332,7 +2361,7 @@ async function iniciarSistema(reemplazar=false){
     paso('Preparando tablas');
     render();ver('SCG');
     window.cloudReady=true;window.cloudPending=false;pendienteActual=null;
-    porId('fileInput').disabled=false;
+    porId('fileInput').disabled=tabActual==='TOTAL';
     porId('status').textContent=habiaData?'Información recuperada · '+totalRegistros()+' registros.':'Sin información guardada todavía.';
     avisoConexion('Firebase conectado · revisión '+window.cloudRevision);
     window.publicarConfirmado?.();
