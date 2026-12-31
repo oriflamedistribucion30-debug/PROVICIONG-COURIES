@@ -23,7 +23,7 @@
 // Independent static version check. Does not access Firebase.
 (function(){
  'use strict';
- const local={"app":"consolidador","release":202612310003,"version":"1.6"};
+ const local={"app":"consolidador","release":202612310004,"version":"1.7"};
  const PERIOD=300000, MIN_FOCUS=15000, TIMEOUT=8000;
  const guards=[], operations=new Set();
  let timer=null,flight=null,lastCheck=0,remote=null,banner=null,status=null,action=null,checkingUI=false,autoTried=false,majorHook=null,majorHandled=false,started=false,snoozeUntil=0;
@@ -906,12 +906,10 @@ details.courier-manager > summary::after{margin-left:auto}
  .working{order:2;width:100%;justify-content:space-between}
  .tabs .btn-tab{flex:1 1 auto;padding:10px;font-size:12px}
 }
-.pup-filter,.pup-apply{min-height:36px;border:1px solid #68cdb9;padding:7px 12px;border-radius:10px;font-size:12px;background:#e8faf5;color:#09574d}
-.pup-filter[aria-pressed="true"]{border-color:#136f60;background:#cef2e8}
-.pup-apply{background:#086855;border-color:#086855;color:white}
-.pup-apply[hidden]{display:none}
-.pup-apply:disabled{opacity:.65;cursor:default}
-tr[data-pup="1"] .sticky-canal{font-weight:700;color:#086855}
+.auto-canal{min-height:36px;padding:7px 13px;border-radius:10px;font-size:12px;background:#086855;color:white}
+.auto-canal.spo{background:#245c8a}
+.auto-canal:disabled{opacity:.55;cursor:default}
+.canal-manual{padding:6px 9px;border:1px solid #a7d8cf;border-radius:8px;color:#124f46;background:white}
 </style>
 </head>
 
@@ -958,7 +956,7 @@ tr[data-pup="1"] .sticky-canal{font-weight:700;color:#086855}
     <div class="status" id="status">Cargando información guardada...</div>
     <div class="note" id="pendientes" role="status"></div>
     <button id="cancelarCola" hidden onclick="colaArchivos.length=0;mostrarCola()">Quitar archivos en cola</button>
-    <div class="note" id="cloudStatus">v1.6 · Cargando componentes de Firebase…</div>
+    <div class="note" id="cloudStatus">v1.7 · Cargando componentes de Firebase…</div>
 
     <button id="retrySave" type="button" hidden onclick="reintentar()">Reintentar sincronización</button>
     <div class="note" style="margin-top:10px;padding:10px 12px;border:1px solid #cce4da;border-radius:9px;background:#edf7f1;color:#165d49">
@@ -1884,9 +1882,11 @@ function construirTabla(registros, titulo, color){
       </div>
       <div class="canal-tools">
         <span class="canal-label">Asignar CANAL a seleccionados:</span>
+        ${titulo==='SERVIENTREGA'?`<select class="canal-manual" aria-label="Canal manual para filas seleccionadas" onchange="const canal=this.value;this.value='';if(canal)aplicarCanalSeleccionado(canal)"><option value="">Elegir canal</option><option>HD</option><option>PUP</option><option>SPO</option></select>`:`
         <button class="btn-canal" onclick="aplicarCanalSeleccionado('SPO')">SPO</button>
         <button class="btn-canal" onclick="aplicarCanalSeleccionado('HD')">HD</button>
         <button class="btn-canal" onclick="aplicarCanalSeleccionado('PUP')">PUP</button>
+`}
         <span class="quick-select-hint">Selección rápida: arrastra sobre las casillas o usa Shift + clic para marcar un rango.</span>
       </div>
       <div class="table-tools">
@@ -1901,8 +1901,8 @@ function construirTabla(registros, titulo, color){
           <span class="filter-count">${registros.length} visibles</span>
         </div>
         <div class="table-filter-group">
-          ${titulo==='SERVIENTREGA'?`<button type="button" class="pup-filter" aria-pressed="false" title="Códigos de distribución 500–599 y 5000–5999" onclick="filtrarPup(this)">Filtrar PUP</button>
-          <button type="button" class="pup-apply" hidden onclick="asignarPup(this)">Asignar PUP</button>`:''}
+          ${titulo==='SERVIENTREGA'?`<button type="button" class="auto-canal" title="Códigos 500–599 y 5000–5999" onclick="asignarRango(this,'PUP')">Asignar PUP</button>
+          <button type="button" class="auto-canal spo" title="Códigos 600–699 y 700–799" onclick="asignarRango(this,'SPO')">Asignar SPO</button>`:''}
           <button class="btn-vacios" data-solo-vacios="false" onclick="toggleVerVacios(this)">Vacíos CANAL (${registros.filter(r => esVacio(r["CANAL"])).length})</button>
         </div>
       </div>
@@ -1933,7 +1933,7 @@ function construirTabla(registros, titulo, color){
     const codDistr = String(r["COD DISTR."] ?? "").trim();
     const fechaGuia = String(r["FECHA GUIA"] ?? "").trim();
     const canalFila = String(r["CANAL"] ?? "").trim();
-    html += `<tr data-pup="${titulo==='SERVIENTREGA'&&codigoPup(codDistr)?1:0}" data-cod-distr="${escaparHTML(codDistr)}" data-fecha-guia="${escaparHTML(fechaGuia)}" data-canal="${escaparHTML(canalFila)}"${warning ? ' class="row-courier-warning" title="La guía no coincide con el consecutivo esperado para este courier"' : ''}>`;
+    html += `<tr data-cod-distr="${escaparHTML(codDistr)}" data-fecha-guia="${escaparHTML(fechaGuia)}" data-canal="${escaparHTML(canalFila)}"${warning ? ' class="row-courier-warning" title="La guía no coincide con el consecutivo esperado para este courier"' : ''}>`;
     html += `<td class="select-col sticky-select"><input type="checkbox" class="row-select" data-row-index="${index}" onchange="actualizarEstiloSeleccion(this)"></td>`;
     columnasVista.forEach(c => {
       const stickyClass = c === "NO GUIA" ? "sticky-guia" : c === "CANAL" ? "sticky-canal" : "";
@@ -2068,44 +2068,42 @@ function ultimaFechaRegistros(registros){
   return ultima;
 }
 
-function codigoPup(valor){
+function canalPorCodigo(valor){
   const s=String(valor??'').trim();
-  return /^0*5(?:\d{2}|\d{3})$/.test(s);
+  if(/^0*5\d{2,3}$/.test(s))return 'PUP';
+  if(/^0*[67]\d{2}$/.test(s))return 'SPO';
+  return '';
 }
 function claveCanal(tipo,r){
   return JSON.stringify([tipo,...['NO GUIA','NUMERO DE ORDEN','FECHA GUIA','COD DISTR.'].map(k=>String(r[k]??'').trim())]);
 }
-function filtrarPup(btn){
-  if(tabActual!=='SERVIENTREGA')return;
-  const panel=btn.closest('[id$="_PANEL"]');
-  const activo=btn.getAttribute('aria-pressed')!=='true';
-  btn.setAttribute('aria-pressed',String(activo));
-  btn.textContent=activo?'Quitar filtro PUP':'Filtrar PUP';
-  aplicarFiltrosTabla(panel);
-}
-function candidatosPup(panel){
-  if(tabActual!=='SERVIENTREGA'||panel.id!=='SERVIENTREGA_PANEL'||panel.querySelector('.pup-filter')?.getAttribute('aria-pressed')!=='true')return [];
+function candidatosRango(panel,canal){
+  if(tabActual!=='SERVIENTREGA'||panel.id!=='SERVIENTREGA_PANEL'||!['PUP','SPO'].includes(canal))return [];
   const fecha=panel.querySelector('.filtro-fecha')?.value||'';
   const vacios=panel.querySelector('.btn-vacios')?.dataset.soloVacios==='true';
-  return data.SERVIENTREGA.filter(r=>codigoPup(r['COD DISTR.'])&&
+  return data.SERVIENTREGA.filter(r=>canalPorCodigo(r['COD DISTR.'])===canal&&
     (!fecha||String(r['FECHA GUIA']??'').trim()===fecha)&&(!vacios||esVacio(r.CANAL))&&
-    String(r.CANAL??'').trim().toUpperCase()!=='PUP');
+    String(r.CANAL??'').trim().toUpperCase()!==canal);
 }
-async function asignarPup(btn){
+async function asignarRango(btn,canal){
   if(!puedeEditar()||tabActual!=='SERVIENTREGA')return;
-  const panel=btn.closest('[id$="_PANEL"]'),filas=candidatosPup(panel);
-  if(!filas.length)return;
-  const previas=filas.filter(r=>!esVacio(r.CANAL)).length;
+  const panel=btn.closest('[id$="_PANEL"]'),filas=candidatosRango(panel,canal);
   const fecha=panel.querySelector('.filtro-fecha')?.value||'Todas las fechas';
-  if(!confirm('SERVIENTREGA · '+fecha+'\n¿Asignar PUP a '+filas.length+' registros filtrados?\nCódigos de distribución 500–599 y 5000–5999.'+(previas?'\nSe reemplazará el canal actual de '+previas+' registros.':'')))return;
-  const cambios=filas.map(r=>({clave:claveCanal('SERVIENTREGA',r),antes:r.CANAL??'',canal:'PUP'}));
-  filas.forEach(r=>r.CANAL='PUP');
-  btn.disabled=true;
-  porId('status').textContent='Guardando '+filas.length+' canales PUP en Servientrega…';
-  const guardar=guardarLocal(null,false,cambios);
-  actualizarCanalesDOM('SERVIENTREGA');
-  const ok=await guardar;
-  if(ok)porId('status').textContent='Servientrega · '+filas.length+' registros confirmados en PUP · '+fecha;
+  const aviso=msg=>{porId('status').textContent=msg;const info=panel.querySelector('.filter-count');if(info)info.textContent=msg};
+  if(!filas.length){aviso('Sin cambios pendientes para '+canal+' · '+fecha);return}
+  const previas=filas.filter(r=>!esVacio(r.CANAL)).length;
+  if(previas&&!confirm('SERVIENTREGA · '+fecha+'\n¿Asignar '+canal+' a '+filas.length+' registros? Se reemplazará el canal existente en '+previas+' de ellos.'))return;
+  const cambios=filas.map(r=>({clave:claveCanal('SERVIENTREGA',r),antes:r.CANAL??'',canal}));
+  filas.forEach(r=>r.CANAL=canal);
+  const botones=panel.querySelectorAll('.auto-canal');
+  botones.forEach(b=>b.disabled=true);
+  try{
+    const guardar=guardarLocal(null,false,cambios);
+    actualizarCanalesDOM('SERVIENTREGA');
+    aviso('Guardando '+filas.length+' registros en '+canal+'…');
+    if(await guardar)aviso('Servientrega · '+filas.length+' registros en '+canal+' · '+fecha);
+    else {const info=panel.querySelector('.filter-count');if(info)info.textContent='Guardado pendiente. Revisa la conexión.'}
+  }finally{botones.forEach(b=>b.disabled=false)}
 }
 function actualizarCanalesDOM(tipo){
   for(const t of new Set([tipo,'TOTAL'])){
@@ -2134,20 +2132,12 @@ function aplicarFiltrosTabla(panel){
   const fecha = select ? select.value : '';
   const btnVacios = panel.querySelector('.btn-vacios');
   const soloVacios = btnVacios?.dataset.soloVacios === 'true';
-  const soloPup=panel.querySelector('.pup-filter')?.getAttribute('aria-pressed')==='true';
-  const aplicar=panel.querySelector('.pup-apply');
-  if(aplicar){
-    aplicar.hidden=!soloPup;
-    const n=soloPup?candidatosPup(panel).length:0;
-    aplicar.disabled=!n;
-    aplicar.textContent=n?'Asignar PUP ('+n+')':'Sin cambios pendientes';
-  }
   let visibles = 0;
 
   panel.querySelectorAll('tbody tr').forEach(tr => {
     const coincideFecha = !fecha || tr.dataset.fechaGuia === fecha;
     const canalVacio = !String(tr.dataset.canal || '').trim();
-    const mostrar = (!soloPup||tr.dataset.pup==="1") && coincideFecha && (!soloVacios || canalVacio);
+    const mostrar = coincideFecha && (!soloVacios || canalVacio);
     tr.style.display = mostrar ? '' : 'none';
     const chk = tr.querySelector('.row-select');
     if (!mostrar && chk?.checked){chk.checked=false;actualizarEstiloSeleccion(chk)}
@@ -2409,7 +2399,7 @@ function conPlazo(nombre,operacion,ms=25000){
     reloj=setTimeout(()=>reject(Error('Sin respuesta en '+Math.round(ms/1000)+' s')),ms)
   })]).finally(()=>clearTimeout(reloj));
 }
-function avisoConexion(mensaje){porId('cloudStatus').textContent='v1.6 · '+mensaje}
+function avisoConexion(mensaje){porId('cloudStatus').textContent='v1.7 · '+mensaje}
 const vigilarModulo=setTimeout(()=>{
   avisoConexion('No inició Firebase. Comprueba el acceso a www.gstatic.com y reintenta.');
   porId('retrySave').hidden=false;
@@ -2723,14 +2713,14 @@ window.cloudSave=async p=>{
       if(pendientes.size!==p.canales.length)throw Error('Existen guías duplicadas con la misma orden. Revisa la base.');
       const vistos=new Set();
       for(const [id,v] of baseline){
-        if(v.tipo!=='SERVIENTREGA'||!codigoPup(v.fila['COD DISTR.']))continue;
+        if(v.tipo!=='SERVIENTREGA'||!canalPorCodigo(v.fila['COD DISTR.']))continue;
         const k=claveCanal(v.tipo,v.fila),c=pendientes.get(k);
         if(!c)continue;
-        if(vistos.has(k)||c.canal!=='PUP')throw Error('No se pudo identificar una guía única.');
+        if(vistos.has(k)||c.canal!==canalPorCodigo(v.fila['COD DISTR.']))throw Error('No se pudo identificar una guía única.');
         vistos.add(k);
-        if(v.fila.CANAL==='PUP')continue;
+        if(v.fila.CANAL===c.canal)continue;
         if((v.fila.CANAL??'')!==c.antes&&!(v.fila.CANAL==='Co.'&&c.antes==='SPO'))throw Error('Cambió el canal de una guía. Actualiza desde nube.');
-        changes.push([id,{...v,fila:{...v.fila,CANAL:'PUP'}}]);
+        changes.push([id,{...v,fila:{...v.fila,CANAL:c.canal}}]);
       }
       if(vistos.size!==pendientes.size)throw Error('Faltan registros por validar. Actualiza desde nube.');
     }else if(p.borrado){
